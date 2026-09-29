@@ -1,0 +1,71 @@
+# JVRC1's configuration for this controller. mc_rtc's MCController::robot_config()
+# reads it by ROBOT MODULE name (jvrc1, never the JVRC1 alias) and loads it into
+# robots/jvrc1, which BaselineWalkingController's constructor then merges at the
+# configuration root. Configuration::load merges, so the robots/jvrc1 section of
+# LocomanipController.in.yaml stays in force and this file only adds to it.
+#
+# Overriding a state's configuration from here takes two detours, both measured:
+#
+# 1. It cannot arrive as `states`. fsm::Controller's own constructor runs
+#    factory_.load(config("states")) and executor_.init() before
+#    BaselineWalkingController's constructor promotes this file to the root, so a
+#    `states` block here is read too late and ignored with nothing logged.
+#    LocomanipController's constructor reads DemoFSM *after* that promotion.
+#
+# 2. It cannot reuse LMC::PushCart_'s name. StateFactory::load error_and_throws on
+#    a name that already exists unless mc_rtc is a static build, which this one is
+#    not -- a DemoFSM redeclaring LMC::PushCart_ fails controller construction with
+#    "State LMC::PushCart_ already exists". So the push state is declared afresh
+#    under its own name and the transition map below routes through it instead.
+#
+# That makes this a second, complete FSM rather than a patch: it repeats
+# LMC::PushCart_'s shipped configs verbatim, and has to be kept in step with
+# etc/LocomanipController.in.yaml.
+
+DemoFSM:
+  states:
+    LMC::PushCartJvrc1_:
+      base: LMC::ConfigManip
+      configs:
+        reach: true
+        release: true
+        waypointList:
+          - duration: 30.0
+            relPose:
+              translation: [1.0, 0, 0]
+        preHandWrenches:
+          Left:
+            force: [0.0, 0.0, 0.0]
+            couple: [0.0, 0.0, 0.0]
+          Right:
+            force: [0.0, 0.0, 0.0]
+            couple: [0.0, 0.0, 0.0]
+        # The blend that tracked 569 kg, read off commit e1f57c9 -- the revision
+        # current when tests/test_logs_translate_force=auto was written (Jul 2
+        # 09:46, against that commit's 09:02). It hardcoded `double alpha = 0.1`,
+        # summed both hands through a constant diag(-1, -1, 1) mirror, filtered
+        # once and halved the result, and set the couple to zero. That algebra
+        # reduces to exactly today's sharedPush(): with lh_target = M*prev and
+        # M*M = I the expected sum is 2*prev, so new = alpha*(measured_sum/2) +
+        # (1-alpha)*prev, which is sharedForce_'s own recurrence. So it is all
+        # config, with no mask on the force and the moment suppressed.
+        #
+        # One behavioural difference remains: e1f57c9 mirrored with that constant
+        # matrix, while sharedPush() round-trips through surfacePose().rotation().
+        # They agree only while the two surface frames really are related by
+        # diag(-1, -1, 1), which that commit's own comment asserts.
+        HandWrenchAdaptation:
+          enable: true
+          shared: true
+          alpha: 0.1
+          forceProjection: [1, 1, 1]
+          momentProjection: [0, 0, 0]
+
+  # executor_.init() is re-run with this block, so it carries the whole transition
+  # map and the initial state. LMC::Pause_ stays the CompletionState the base
+  # configuration names, so Locomanip::complete still reports the finished cycle.
+  transitions:
+    - [LMC::Initial_, OK, LMC::PushCartJvrc1_, Auto]
+    - [LMC::PushCartJvrc1_, OK, LMC::Pause_, Auto]
+    - [LMC::Pause_, OK, LMC::Exit_, Auto]
+  init: LMC::Initial_
