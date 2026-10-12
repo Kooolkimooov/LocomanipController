@@ -86,11 +86,11 @@ robots:
 states:
   LMC::PushCart_:
     configs:
-      # The mc_mujoco sweep's best blend: whole measured force, couple dropped,
-      # dt / alpha = 33 ms at HRP5P's 2 ms period. It carried 725 kg where the
-      # compiled default (alpha 0.02, [1, 0, 1]) carried 350 kg.
+      # Tuned with the 30 kg controller cart model and a 30 s, 1 m push.
+      # Sampled simulated cart masses from 1 to 395 kg completed; 400 kg did not.
+      # The local-z projection damps the forward-force feedback and forward lean.
       HandWrenchAdaptation:
         enable: true
         alpha: 0.03
-        forceProjection: [1, 0, 0.97]
+        forceProjection: [1, 0, 0.82]
         momentProjection: [0, 0, 0]
