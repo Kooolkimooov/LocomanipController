@@ -16,6 +16,11 @@
 # is empty and construction throws rather than running mis-configured.
 
 robots:
+  # Where the cart starts; mc_mjlab's tasks/locomanip/profiles.py places it the same.
+  obj:
+    init_pos:
+      translation: [0.90, 0.0, 0.0]
+
   hrp5_p:
     PostureTask:
       jointWeights:
@@ -77,3 +82,15 @@ robots:
           translation: [0, 0, 0.15] # [m]
         Right:
           translation: [0, 0, 0.15] # [m]
+
+states:
+  LMC::PushCart_:
+    configs:
+      # The mc_mujoco sweep's best blend: whole measured force, couple dropped,
+      # dt / alpha = 33 ms at HRP5P's 2 ms period. It carried 725 kg where the
+      # compiled default (alpha 0.02, [1, 0, 1]) carried 350 kg.
+      HandWrenchAdaptation:
+        enable: true
+        alpha: 0.06
+        forceProjection: [1, 1, 1]
+        momentProjection: [0, 0, 0]

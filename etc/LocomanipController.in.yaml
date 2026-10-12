@@ -367,7 +367,6 @@ robots:
   ground:
     module: env/ground
 
+  # Its init_pos is per robot: etc/robots/<module>.yaml.
   obj:
     module: LMC/Cart
-    init_pos:
-      translation: [0.75, 0.0, 0.0]
