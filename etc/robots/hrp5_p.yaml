@@ -92,5 +92,5 @@ states:
       HandWrenchAdaptation:
         enable: true
         alpha: 0.03
-        forceProjection: [1, 0, 0.82]
+        forceProjection: [0, 0, 0.99]
         momentProjection: [0, 0, 0]
