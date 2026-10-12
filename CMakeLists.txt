@@ -52,9 +52,8 @@ endif()
 configure_file(etc/LocomanipController.in.yaml ${CONFIG_OUT} @ONLY)
 install(FILES ${CONFIG_OUT} DESTINATION ${MC_RTC_LIBDIR}/mc_controller/etc/)
 
-# Per-robot configuration, keyed by robot MODULE name. JVRC1 carries only what
-# the robots/jvrc1 section of the configuration above cannot reach: a DemoFSM
-# reload, the one hook a per-robot file has into the FSM's state configs.
+# Per-robot configuration, keyed by robot MODULE name and merged at the
+# configuration root before the FSM loads its states (see LocomanipController.cpp).
 set(ROBOTS hrp5_p jvrc1)
 foreach(ROBOT ${ROBOTS})
   install_controller_robot_configuration(LocomanipController

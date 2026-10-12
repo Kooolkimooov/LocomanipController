@@ -13,7 +13,13 @@ LocomanipController::LocomanipController(mc_rbdyn::RobotModulePtr rm,
                                          double dt,
                                          const mc_rtc::Configuration & _config,
                                          bool allowEmptyManager)
-: BWC::BaselineWalkingController(rm, dt, _config, {}, true)
+: BWC::BaselineWalkingController(rm,
+                                 dt,
+                                 _config,
+                                 // Merge etc/robots/<module>.yaml at the root before fsm::Controller loads
+                                 // `states`, so a per-robot file can configure states (as LogisticController).
+                                 mc_control::ControllerParameters{}.load_robot_config_into({}).overwrite_config(true),
+                                 true)
 {
   // Setup tasks
   if(config().has("HandTaskList"))
