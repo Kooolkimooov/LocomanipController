@@ -70,12 +70,14 @@ robots:
         weight: 1000.0
 
     ManipManager:
+      # Slow the approach so a light cart stays near its start until pushing.
+      reachDuration: 2.5 # [sec]
       objToHandTranss:
         Left:
-          translation: [-0.35, 0.3, 1.0] # [m]
+          translation: [-0.33, 0.3, 1.0] # [m]
           rotation: [0.560986, -0.430459, 0.430459, 0.560986]
         Right:
-          translation: [-0.35, -0.3, 1.0] # [m]
+          translation: [-0.33, -0.3, 1.0] # [m]
           rotation: [0.560986, 0.430459, 0.430459, -0.560986]
       preReachTranss:
         Left:
@@ -86,11 +88,10 @@ robots:
 states:
   LMC::PushCart_:
     configs:
-      # Tuned with the 30 kg controller cart model and a 30 s, 1 m push.
-      # Sampled simulated cart masses from 1 to 395 kg completed; 400 kg did not.
-      # The local-z projection damps the forward-force feedback and forward lean.
+      # Local x is excluded because its measured force is noisy on HRP5P.
+      # Local z scales the forward-force feedback and forward lean.
       HandWrenchAdaptation:
         enable: true
         alpha: 0.03
-        forceProjection: [0, 0, 0.99]
+        forceProjection: [0, 0, 0.98]
         momentProjection: [0, 0, 0]
