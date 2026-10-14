@@ -15,6 +15,25 @@ https://user-images.githubusercontent.com/6636600/209670856-4ebf4456-9cf0-483e-8
 - Considers object manipulation forces on the hands in the balance control during loco-manipulation.
 - Automated management with CI: Dynamics simulation is run on CI to verify loco-manipulation.
 
+## Motion datastore API
+
+Waypoint pushing exposes `Locomanip::setMotionScale(double)` with values in
+`[0, 1]`: one follows the normal route and zero requests a hold. Commands apply
+only with both hands in Hold. The controller retains an active footstep and
+decelerates the object reference continuously before holding or rebuilding the
+remaining route. A held state prevents the FSM from releasing the object.
+After an explicit hold, resumed motion is capped at half speed until reset.
+The final waypoint is preserved; a hold does not count as task completion.
+
+`Locomanip::motionScale`, `Locomanip::motionState` and
+`Locomanip::motionScaleLimit` report the applied scale, transition state
+(`0`: following, `1`: braking, `2`: holding), and resume cap. This interface
+does not override the separate velocity mode. Scale changes below 0.1 are
+ignored to avoid repeatedly replanning for small command variations.
+
+The `motion_stop` CTest checks reference continuity, zero held velocity and
+restart speed/acceleration bounds for cubic and bang-bang interpolation.
+
 ## Technical details
 This controller is a simple extension of [BaselineWalkingController](https://github.com/isri-aist/BaselineWalkingController) for loco-manipulation.  
 For more information on walking control, see [BaselineWalkingController](https://github.com/isri-aist/BaselineWalkingController).  

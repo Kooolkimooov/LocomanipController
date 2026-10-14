@@ -11,6 +11,7 @@
 #include <LocomanipController/ManipManager.h>
 #include <LocomanipController/ManipPhase.h>
 #include <LocomanipController/MathUtils.h>
+#include <LocomanipController/MotionStopTrajectory.h>
 
 using namespace LMC;
 
@@ -80,6 +81,11 @@ ManipManager::ManipManager(LocomanipController * ctlPtr, const mc_rtc::Configura
 
 void ManipManager::reset()
 {
+  requestedMotionScale_ = appliedMotionScale_ = 1.0;
+  motionScaleLimit_ = 1.0;
+  motionStopStart_ = motionStopEnd_ = 0.0;
+  motionState_ = 0;
+  remainingMotionWaypoints_.clear();
   // Setup ROS
   if(config_.enableRos && nh_)
   {
@@ -110,18 +116,7 @@ void ManipManager::reset()
   objPoseOffset_ = sva::PTransformd::Identity();
 
   sva::PTransformd objPoseWithoutOffset = objPoseOffset_.inv() * ctl().obj().posW();
-  if(config_.objPoseInterpolator == "Cubic")
-  {
-    objPoseFunc_ = std::make_shared<TrajColl::CubicInterpolator<sva::PTransformd, sva::MotionVecd>>();
-  }
-  else if(config_.objPoseInterpolator == "BangBang")
-  {
-    objPoseFunc_ = std::make_shared<TrajColl::BangBangInterpolator<sva::PTransformd, sva::MotionVecd>>();
-  }
-  else
-  {
-    mc_rtc::log::error_and_throw("[ManipManager] Unsupported objPoseInterpolator: {}", config_.objPoseInterpolator);
-  }
+  objPoseFunc_ = makeObjInterpolator();
   objPoseFunc_->clearPoints();
   objPoseFunc_->appendPoint(std::make_pair(ctl().t(), objPoseWithoutOffset));
   objPoseFunc_->appendPoint(std::make_pair(ctl().t() + config_.objHorizon, objPoseWithoutOffset));
@@ -362,6 +357,129 @@ void ManipManager::clearWaypointQueue()
   lastWaypointPose_ = calcRefObjPose(ctl().t());
 }
 
+void ManipManager::setMotionScale(double scale)
+{
+  requestedMotionScale_ = normalizedMotionScale(scale);
+}
+
+void ManipManager::updateMotionScale()
+{
+  if(manipPhases_.at(Hand::Left)->label() != ManipPhaseLabel::Hold
+     || manipPhases_.at(Hand::Right)->label() != ManipPhaseLabel::Hold || velModeData_.enabled_)
+  {
+    return;
+  }
+  if(requestedMotionScale_ == 0.0 && (motionState_ != 0 || !waypointQueue_.empty()))
+  {
+    motionScaleLimit_ = 0.5;
+  }
+  if(motionState_ == 1)
+  {
+    if(ctl().t() >= motionStopEnd_ && ctl().footManager_->footstepQueue().empty())
+    {
+      motionState_ = 2;
+    }
+    return;
+  }
+  if(motionState_ == 2)
+  {
+    if(requestedMotionScale_ > 0.0)
+    {
+      resumeMotion();
+    }
+    return;
+  }
+  if(!waypointQueue_.empty()
+     && std::abs(std::min(requestedMotionScale_, motionScaleLimit_) - appliedMotionScale_) >= 0.1)
+  {
+    beginMotionStop();
+  }
+}
+
+double ManipManager::motionScale() const
+{
+  if(motionState_ == 2)
+  {
+    return 0.0;
+  }
+  if(motionState_ == 1)
+  {
+    return appliedMotionScale_
+           * std::clamp((motionStopEnd_ - ctl().t()) / (motionStopEnd_ - motionStopStart_), 0.0, 1.0);
+  }
+  return appliedMotionScale_;
+}
+
+void ManipManager::beginMotionStop()
+{
+  ctl().footManager_->clearFootstepQueue();
+  const auto & footsteps = ctl().footManager_->footstepQueue();
+  motionStopStart_ = ctl().t();
+  motionStopEnd_ = std::max(ctl().t() + 0.5, footsteps.empty() ? ctl().t() : footsteps.back().transitEndTime);
+  auto stopped =
+      std::make_shared<MotionStopTrajectory>(*objPoseFunc_, motionStopStart_, motionStopEnd_ - motionStopStart_);
+  const double sourceStop = stopped->sourceTime(motionStopEnd_);
+  remainingMotionWaypoints_.clear();
+  double sourceCursor = sourceStop;
+  double nominalCursor = 0.0;
+  for(const auto & waypoint : waypointQueue_)
+  {
+    if(waypoint.endTime > sourceStop)
+    {
+      const double start = nominalCursor + std::max(0.0, waypoint.startTime - sourceCursor) * appliedMotionScale_;
+      double duration = waypoint.endTime - std::max(sourceStop, waypoint.startTime);
+      if(waypoint.startTime < sourceStop)
+      {
+        const double fullDistance =
+            sva::transformError(calcRefObjPose(waypoint.startTime), waypoint.pose).vector().norm();
+        const double remainingDistance = sva::transformError((*stopped)(motionStopEnd_), waypoint.pose).vector().norm();
+        const double fraction = fullDistance > 1e-12 ? remainingDistance / fullDistance : 1.0;
+        duration = motionRestartDuration(duration, waypoint.endTime - waypoint.startTime, fraction);
+      }
+      nominalCursor = start + duration * appliedMotionScale_;
+      remainingMotionWaypoints_.emplace_back(start, nominalCursor, waypoint.pose, waypoint.config);
+      sourceCursor = waypoint.endTime;
+    }
+  }
+  waypointQueue_.clear();
+  requireFootstepFollowingObj_ = false;
+  objPoseFunc_ = stopped;
+  motionState_ = 1;
+}
+
+void ManipManager::resumeMotion()
+{
+  lastWaypointPose_ = calcRefObjPose(ctl().t());
+  objPoseFunc_ = makeObjInterpolator();
+  objPoseFunc_->appendPoint({ctl().t(), lastWaypointPose_});
+  objPoseFunc_->appendPoint({ctl().t() + config_.objHorizon, lastWaypointPose_});
+  objPoseFunc_->calcCoeff();
+  const double start = ctl().t() + 1.0;
+  const double scale = std::min(requestedMotionScale_, motionScaleLimit_);
+  for(const auto & waypoint : remainingMotionWaypoints_)
+  {
+    waypointQueue_.emplace_back(start + waypoint.startTime / scale, start + waypoint.endTime / scale, waypoint.pose,
+                                waypoint.config);
+  }
+  remainingMotionWaypoints_.clear();
+  requireFootstepFollowingObj_ = !waypointQueue_.empty();
+  appliedMotionScale_ = scale;
+  motionState_ = 0;
+}
+
+std::shared_ptr<TrajColl::Interpolator<sva::PTransformd, sva::MotionVecd>> ManipManager::makeObjInterpolator() const
+{
+  if(config_.objPoseInterpolator == "Cubic")
+  {
+    return std::make_shared<TrajColl::CubicInterpolator<sva::PTransformd, sva::MotionVecd>>();
+  }
+  if(config_.objPoseInterpolator == "BangBang")
+  {
+    return std::make_shared<TrajColl::BangBangInterpolator<sva::PTransformd, sva::MotionVecd>>();
+  }
+  mc_rtc::log::error_and_throw("[ManipManager] Unsupported objPoseInterpolator: {}", config_.objPoseInterpolator);
+}
+
 void ManipManager::reachHandToObj()
 {
   for(const auto & hand : Hands::Both)
@@ -549,7 +667,8 @@ void ManipManager::updateObjTraj()
     waypointQueue_.pop_front();
   }
 
-  // Update objPoseFunc_
+  // A stop trajectory retains its source interpolation until motion resumes.
+  if(!motionHoldActive())
   {
     auto objPoseFuncBangBang =
         std::dynamic_pointer_cast<TrajColl::BangBangInterpolator<sva::PTransformd, sva::MotionVecd>>(objPoseFunc_);

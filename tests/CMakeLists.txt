@@ -1,0 +1,3 @@
+add_executable(test_motion_stop test_motion_stop.cpp)
+target_link_libraries(test_motion_stop PRIVATE LocomanipController)
+add_test(NAME motion_stop COMMAND test_motion_stop)

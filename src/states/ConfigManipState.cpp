@@ -304,7 +304,7 @@ bool ConfigManipState::run(mc_control::fsm::Controller &)
     }
 
     if(ctl().manipManager_->waypointQueue().empty() && ctl().footManager_->footstepQueue().empty()
-       && !ctl().manipManager_->velModeEnabled())
+       && !ctl().manipManager_->velModeEnabled() && !ctl().manipManager_->motionHoldActive())
     {
       phase_ = 12;
     }

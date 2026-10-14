@@ -1,0 +1,87 @@
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+#include <LocomanipController/MotionStopTrajectory.h>
+#include <TrajColl/BangBangInterpolator.h>
+#include <TrajColl/CubicInterpolator.h>
+
+void require(bool condition)
+{
+  if(!condition) throw std::runtime_error("motion stop trajectory contract failed");
+}
+
+int main()
+{
+  for(double scale : {-1.0, 1.1, std::numeric_limits<double>::quiet_NaN()})
+  {
+    bool rejected = false;
+    try
+    {
+      LMC::normalizedMotionScale(scale);
+    }
+    catch(const std::invalid_argument &)
+    {
+      rejected = true;
+    }
+    require(rejected);
+  }
+  TrajColl::CubicInterpolator<sva::PTransformd, sva::MotionVecd> source;
+  source.appendPoint({0.0, sva::PTransformd::Identity()});
+  source.appendPoint({30.0, sva::PTransformd(Eigen::Vector3d(1.0, 0.0, 0.0))});
+  source.calcCoeff();
+  LMC::MotionStopTrajectory stopped(source, 10.0, 1.0);
+  require((stopped(10.0).translation() - source(10.0).translation()).norm() < 1e-12);
+  require((stopped.derivative(10.0).vector() - source.derivative(10.0).vector()).norm() < 1e-12);
+  require(std::abs(stopped.sourceTime(11.0) - 10.5) < 1e-12);
+  require(stopped.derivative(11.0).vector().norm() == 0.0);
+  require(stopped.derivative(100.0).vector().norm() == 0.0);
+  require((stopped(100.0).translation() - stopped(11.0).translation()).norm() == 0.0);
+  require((stopped.derivative(10.5).vector() - 0.5 * source.derivative(stopped.sourceTime(10.5)).vector()).norm()
+          < 1e-12);
+  for(double time = 10.0; time < 11.0; time += 0.01)
+  {
+    const double step = 1e-5;
+    const auto numerical = (stopped(time + step).translation() - stopped(time).translation()) / step;
+    require((numerical - stopped.derivative(time).linear()).norm() < 1e-5);
+  }
+  bool rejected = false;
+  try
+  {
+    LMC::MotionStopTrajectory invalid(source, 10.0, 0.0);
+  }
+  catch(const std::invalid_argument &)
+  {
+    rejected = true;
+  }
+  require(rejected);
+  const auto held = stopped(11.0);
+  const double fraction = 1.0 - held.translation().x();
+  const double duration = LMC::motionRestartDuration(19.5, 30.0, fraction);
+  TrajColl::CubicInterpolator<sva::PTransformd, sva::MotionVecd> restarted;
+  restarted.appendPoint({0.0, held});
+  restarted.appendPoint({duration, source(30.0)});
+  restarted.calcCoeff();
+  for(double time = 0.0; time <= duration; time += 0.01)
+  {
+    require(restarted.derivative(time).linear().norm() <= 1.5 / 30.0 + 1e-9);
+    require(restarted.derivative(time, 2).linear().norm() <= 6.0 / 900.0 + 1e-9);
+  }
+  TrajColl::BangBangInterpolator<sva::PTransformd, sva::MotionVecd> bangBang;
+  bangBang.appendPoint({0.0, sva::PTransformd::Identity()});
+  bangBang.appendPoint({30.0, source(30.0)});
+  bangBang.calcCoeff();
+  LMC::MotionStopTrajectory bangStop(bangBang, 10.0, 1.0);
+  const auto bangHeld = bangStop(11.0);
+  const double bangDuration = LMC::motionRestartDuration(19.5, 30.0, 1.0 - bangHeld.translation().x());
+  TrajColl::BangBangInterpolator<sva::PTransformd, sva::MotionVecd> bangRestart;
+  bangRestart.appendPoint({0.0, bangHeld});
+  bangRestart.appendPoint({bangDuration, source(30.0)});
+  bangRestart.calcCoeff();
+  for(double time = 0.0; time <= bangDuration; time += 0.01)
+  {
+    require(bangRestart.derivative(time).linear().norm() <= 1.0 / 24.0 + 1e-9);
+    require(bangRestart.derivative(time, 2).linear().norm() <= 1.0 / 144.0 + 1e-9);
+  }
+}

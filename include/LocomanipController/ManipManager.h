@@ -249,6 +249,22 @@ public:
   */
   void clearWaypointQueue();
 
+  void setMotionScale(double scale);
+  void updateMotionScale();
+  double motionScale() const;
+  double motionScaleLimit() const
+  {
+    return motionScaleLimit_;
+  }
+  double motionState() const
+  {
+    return static_cast<double>(motionState_);
+  }
+  bool motionHoldActive() const
+  {
+    return motionState_ != 0;
+  }
+
   /** \brief Reach hand to object. */
   void reachHandToObj();
 
@@ -401,6 +417,18 @@ protected:
   void objVelCallback(const geometry_msgs::msg::TwistStamped::ConstSharedPtr twistStMsg);
 
 protected:
+  void beginMotionStop();
+  void resumeMotion();
+  std::shared_ptr<TrajColl::Interpolator<sva::PTransformd, sva::MotionVecd>> makeObjInterpolator() const;
+
+  double requestedMotionScale_ = 1.0;
+  double appliedMotionScale_ = 1.0;
+  double motionScaleLimit_ = 1.0;
+  double motionStopStart_ = 0.0;
+  double motionStopEnd_ = 0.0;
+  int motionState_ = 0;
+  std::deque<Waypoint> remainingMotionWaypoints_;
+
   //! Maximum time of interpolation endpoint
   const double interpMaxTime_ = 1e10;
 
