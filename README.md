@@ -28,8 +28,15 @@ The final waypoint is preserved; a hold does not count as task completion.
 `Locomanip::motionScale`, `Locomanip::motionState` and
 `Locomanip::motionScaleLimit` report the applied scale, transition state
 (`0`: following, `1`: braking, `2`: holding), and resume cap. This interface
-does not override the separate velocity mode. Scale changes below 0.1 are
-ignored to avoid repeatedly replanning for small command variations.
+does not override the separate velocity mode. Ordinary requests use a 0.25-second low-pass filter,
+a 0.1 deadband, 0.05 target bins and 0.5 seconds of stable intent. After
+resuming, ordinary changes wait through the one-second lead-in and two seconds
+of motion. Explicit zero requests bypass filtering and this waiting period.
+
+`Locomanip::motionRequestScale`, `motionFilteredScale` and `motionRequestDelay`
+report accepted intent, filtered intent and remaining request delay.
+`Locomanip::motionStopCount` counts actual braking starts and resets each
+episode; it enables event costs without inferring edges from sampled states.
 
 The `motion_stop` CTest checks reference continuity, zero held velocity and
 restart speed/acceleration bounds for cubic and bang-bang interpolation.

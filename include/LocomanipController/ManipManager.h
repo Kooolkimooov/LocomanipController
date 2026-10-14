@@ -18,6 +18,7 @@
 #include <LocomanipController/FootTypes.h>
 #include <LocomanipController/HandTypes.h>
 #include <LocomanipController/ManipPhase.h>
+#include <LocomanipController/MotionScaleRequest.h>
 
 namespace LMC
 {
@@ -170,7 +171,8 @@ public:
     //! Whether the velocity mode is enabled
     bool enabled_ = false;
 
-    //! Relative target velocity of object in the velocity mode (x [m/s], y [m/s], theta [rad/s])
+    //! Relative target velocity of object in the velocity mode (x [m/s], y
+    //! [m/s], theta [rad/s])
     Eigen::Vector3d targetVel_ = Eigen::Vector3d::Zero();
 
     //! Pointer to the front footstep in the footstep queue
@@ -252,6 +254,19 @@ public:
   void setMotionScale(double scale);
   void updateMotionScale();
   double motionScale() const;
+  double motionRequestScale() const
+  {
+    return motionRequest_.target();
+  }
+  double motionFilteredScale() const
+  {
+    return motionRequest_.filtered();
+  }
+  double motionRequestDelay() const;
+  double motionStopCount() const
+  {
+    return static_cast<double>(motionStopCount_);
+  }
   double motionScaleLimit() const
   {
     return motionScaleLimit_;
@@ -368,7 +383,8 @@ public:
    */
   void setRelativeVel(const Eigen::Vector3d & targetVel);
 
-  /** \brief Whether the velocity mode (i.e., moving the object at the relative target velocity) is enabled. */
+  /** \brief Whether the velocity mode (i.e., moving the object at the relative
+   * target velocity) is enabled. */
   inline bool velModeEnabled() const
   {
     return velModeData_.enabled_;
@@ -421,6 +437,8 @@ protected:
   void resumeMotion();
   std::shared_ptr<TrajColl::Interpolator<sva::PTransformd, sva::MotionVecd>> makeObjInterpolator() const;
 
+  MotionScaleRequest motionRequest_;
+  size_t motionStopCount_ = 0;
   double requestedMotionScale_ = 1.0;
   double appliedMotionScale_ = 1.0;
   double motionScaleLimit_ = 1.0;

@@ -81,6 +81,8 @@ ManipManager::ManipManager(LocomanipController * ctlPtr, const mc_rtc::Configura
 
 void ManipManager::reset()
 {
+  motionRequest_.reset();
+  motionStopCount_ = 0;
   requestedMotionScale_ = appliedMotionScale_ = 1.0;
   motionScaleLimit_ = 1.0;
   motionStopStart_ = motionStopEnd_ = 0.0;
@@ -369,7 +371,8 @@ void ManipManager::updateMotionScale()
   {
     return;
   }
-  if(requestedMotionScale_ == 0.0 && (motionState_ != 0 || !waypointQueue_.empty()))
+  const double acceptedScale = motionRequest_.update(requestedMotionScale_, ctl().t());
+  if(acceptedScale == 0.0 && (motionState_ != 0 || !waypointQueue_.empty()))
   {
     motionScaleLimit_ = 0.5;
   }
@@ -383,17 +386,22 @@ void ManipManager::updateMotionScale()
   }
   if(motionState_ == 2)
   {
-    if(requestedMotionScale_ > 0.0)
+    if(acceptedScale > 0.0)
     {
       resumeMotion();
     }
     return;
   }
   if(!waypointQueue_.empty()
-     && std::abs(std::min(requestedMotionScale_, motionScaleLimit_) - appliedMotionScale_) >= 0.1)
+     && std::abs(std::min(acceptedScale, motionScaleLimit_) - appliedMotionScale_) >= 0.1 - 1e-9)
   {
     beginMotionStop();
   }
+}
+
+double ManipManager::motionRequestDelay() const
+{
+  return motionRequest_.delay(ctl().t());
 }
 
 double ManipManager::motionScale() const
@@ -412,6 +420,7 @@ double ManipManager::motionScale() const
 
 void ManipManager::beginMotionStop()
 {
+  ++motionStopCount_;
   ctl().footManager_->clearFootstepQueue();
   const auto & footsteps = ctl().footManager_->footstepQueue();
   motionStopStart_ = ctl().t();
@@ -455,7 +464,8 @@ void ManipManager::resumeMotion()
   objPoseFunc_->appendPoint({ctl().t() + config_.objHorizon, lastWaypointPose_});
   objPoseFunc_->calcCoeff();
   const double start = ctl().t() + 1.0;
-  const double scale = std::min(requestedMotionScale_, motionScaleLimit_);
+  motionRequest_.protectUntil(start + 2.0);
+  const double scale = std::min(motionRequest_.target(), motionScaleLimit_);
   for(const auto & waypoint : remainingMotionWaypoints_)
   {
     waypointQueue_.emplace_back(start + waypoint.startTime / scale, start + waypoint.endTime / scale, waypoint.pose,

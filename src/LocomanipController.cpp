@@ -16,8 +16,9 @@ LocomanipController::LocomanipController(mc_rbdyn::RobotModulePtr rm,
 : BWC::BaselineWalkingController(rm,
                                  dt,
                                  _config,
-                                 // Merge etc/robots/<module>.yaml at the root before fsm::Controller loads
-                                 // `states`, so a per-robot file can configure states (as LogisticController).
+                                 // Merge etc/robots/<module>.yaml at the root before fsm::Controller
+                                 // loads `states`, so a per-robot file can configure states (as
+                                 // LogisticController).
                                  mc_control::ControllerParameters{}.load_robot_config_into({}).overwrite_config(true),
                                  true)
 {
@@ -93,6 +94,14 @@ LocomanipController::LocomanipController(mc_rbdyn::RobotModulePtr rm,
   datastore().make_call("Locomanip::motionState", [this]() -> double { return manipManager_->motionState(); });
   datastore().make_call("Locomanip::motionScaleLimit",
                         [this]() -> double { return manipManager_->motionScaleLimit(); });
+
+  datastore().make_call("Locomanip::motionRequestScale",
+                        [this]() -> double { return manipManager_->motionRequestScale(); });
+  datastore().make_call("Locomanip::motionFilteredScale",
+                        [this]() -> double { return manipManager_->motionFilteredScale(); });
+  datastore().make_call("Locomanip::motionRequestDelay",
+                        [this]() -> double { return manipManager_->motionRequestDelay(); });
+  datastore().make_call("Locomanip::motionStopCount", [this]() -> double { return manipManager_->motionStopCount(); });
 
   mc_rtc::log::success("[LocomanipController] Constructed.");
 }

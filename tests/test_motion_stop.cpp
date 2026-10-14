@@ -1,8 +1,10 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <random>
 #include <stdexcept>
 
+#include <LocomanipController/MotionScaleRequest.h>
 #include <LocomanipController/MotionStopTrajectory.h>
 #include <TrajColl/BangBangInterpolator.h>
 #include <TrajColl/CubicInterpolator.h>
@@ -14,6 +16,33 @@ void require(bool condition)
 
 int main()
 {
+  LMC::MotionScaleRequest request;
+  for(int i = 0; i < 30000; ++i)
+  {
+    const double noise = i % 20 == 0 ? 0.75 : 1.0;
+    require(request.update(noise, i * 0.002) == 1.0);
+  }
+  request.reset();
+  std::mt19937 generator(42);
+  std::normal_distribution<double> exploration(0.02, 0.1);
+  double noisyRequest = 1.0;
+  for(int i = 0; i < 30000; ++i)
+  {
+    if(i % 10 == 0) noisyRequest = 1.0 - std::clamp(exploration(generator), 0.0, 0.9);
+    require(request.update(noisyRequest, i * 0.002) == 1.0);
+  }
+  request.reset();
+  for(int i = 0; i < 1000; ++i) request.update(0.5, i * 0.002);
+  require(request.target() == 0.5);
+  request.protectUntil(5.0);
+  for(int i = 1000; i < 2500; ++i) require(request.update(1.0, i * 0.002) == 0.5);
+  require(request.update(1.0, 5.0) == 1.0);
+  request.protectUntil(100.0);
+  require(request.update(0.0, 5.002) == 0.0);
+  request.reset();
+  require(request.target() == 1.0);
+  require(request.delay(0.0) == 0.0);
+
   for(double scale : {-1.0, 1.1, std::numeric_limits<double>::quiet_NaN()})
   {
     bool rejected = false;
