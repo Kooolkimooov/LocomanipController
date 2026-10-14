@@ -39,6 +39,8 @@ int main()
   require(request.update(1.0, 5.0) == 1.0);
   request.protectUntil(100.0);
   require(request.update(0.0, 5.002) == 0.0);
+  request.resumeTo(1.0, 5.004);
+  require(request.target() == 1.0);
   request.reset();
   require(request.target() == 1.0);
   require(request.delay(0.0) == 0.0);

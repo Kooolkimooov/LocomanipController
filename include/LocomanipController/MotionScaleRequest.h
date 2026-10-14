@@ -58,6 +58,13 @@ public:
     readyTime_ = time;
   }
 
+  void resumeTo(double request, double time)
+  {
+    filtered_ = target_ = candidate_ = normalizedMotionScale(request);
+    lastTime_ = candidateSince_ = time;
+    initialized_ = true;
+  }
+
   double target() const
   {
     return target_;

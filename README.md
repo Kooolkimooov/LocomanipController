@@ -31,7 +31,9 @@ The final waypoint is preserved; a hold does not count as task completion.
 does not override the separate velocity mode. Ordinary requests use a 0.25-second low-pass filter,
 a 0.1 deadband, 0.05 target bins and 0.5 seconds of stable intent. After
 resuming, ordinary changes wait through the one-second lead-in and two seconds
-of motion. Explicit zero requests bypass filtering and this waiting period.
+of motion. Explicit zero requests bypass filtering and this waiting period. Releasing
+an explicit hold also bypasses filter delay; the resumed route is protected
+again before accepting ordinary speed changes.
 
 `Locomanip::motionRequestScale`, `motionFilteredScale` and `motionRequestDelay`
 report accepted intent, filtered intent and remaining request delay.

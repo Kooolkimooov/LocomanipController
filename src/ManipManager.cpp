@@ -386,7 +386,11 @@ void ManipManager::updateMotionScale()
   }
   if(motionState_ == 2)
   {
-    if(acceptedScale > 0.0)
+    if(acceptedScale == 0.0 && requestedMotionScale_ > 0.0)
+    {
+      motionRequest_.resumeTo(requestedMotionScale_, ctl().t());
+    }
+    if(motionRequest_.target() > 0.0)
     {
       resumeMotion();
     }
