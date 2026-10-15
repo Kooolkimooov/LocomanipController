@@ -267,10 +267,6 @@ public:
   {
     return static_cast<double>(motionStopCount_);
   }
-  double motionScaleLimit() const
-  {
-    return motionScaleLimit_;
-  }
   double motionState() const
   {
     return static_cast<double>(motionState_);
@@ -441,7 +437,6 @@ protected:
   size_t motionStopCount_ = 0;
   double requestedMotionScale_ = 1.0;
   double appliedMotionScale_ = 1.0;
-  double motionScaleLimit_ = 1.0;
   double motionStopStart_ = 0.0;
   double motionStopEnd_ = 0.0;
   int motionState_ = 0;

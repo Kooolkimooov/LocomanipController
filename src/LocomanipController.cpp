@@ -92,8 +92,6 @@ LocomanipController::LocomanipController(mc_rbdyn::RobotModulePtr rm,
   datastore().make_call("Locomanip::setMotionScale", [this](double scale) { manipManager_->setMotionScale(scale); });
   datastore().make_call("Locomanip::motionScale", [this]() -> double { return manipManager_->motionScale(); });
   datastore().make_call("Locomanip::motionState", [this]() -> double { return manipManager_->motionState(); });
-  datastore().make_call("Locomanip::motionScaleLimit",
-                        [this]() -> double { return manipManager_->motionScaleLimit(); });
 
   datastore().make_call("Locomanip::motionRequestScale",
                         [this]() -> double { return manipManager_->motionRequestScale(); });

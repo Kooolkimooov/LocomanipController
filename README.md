@@ -22,12 +22,10 @@ Waypoint pushing exposes `Locomanip::setMotionScale(double)` with values in
 only with both hands in Hold. The controller retains an active footstep and
 decelerates the object reference continuously before holding or rebuilding the
 remaining route. A held state prevents the FSM from releasing the object.
-After an explicit hold, resumed motion is capped at half speed until reset.
 The final waypoint is preserved; a hold does not count as task completion.
 
-`Locomanip::motionScale`, `Locomanip::motionState` and
-`Locomanip::motionScaleLimit` report the applied scale, transition state
-(`0`: following, `1`: braking, `2`: holding), and resume cap. This interface
+`Locomanip::motionScale` and `Locomanip::motionState` report the applied
+scale and transition state (`0`: following, `1`: braking, `2`: holding). This interface
 does not override the separate velocity mode. Ordinary requests use a 0.25-second low-pass filter,
 a 0.1 deadband, 0.05 target bins and 0.5 seconds of stable intent. After
 resuming, ordinary changes wait through the one-second lead-in and two seconds

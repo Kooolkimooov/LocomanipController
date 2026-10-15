@@ -84,7 +84,6 @@ void ManipManager::reset()
   motionRequest_.reset();
   motionStopCount_ = 0;
   requestedMotionScale_ = appliedMotionScale_ = 1.0;
-  motionScaleLimit_ = 1.0;
   motionStopStart_ = motionStopEnd_ = 0.0;
   motionState_ = 0;
   remainingMotionWaypoints_.clear();
@@ -397,10 +396,6 @@ void ManipManager::updateMotionScale()
     return;
   }
   const double acceptedScale = motionRequest_.update(requestedMotionScale_, ctl().t());
-  if(acceptedScale == 0.0 && (motionState_ != 0 || !waypointQueue_.empty()))
-  {
-    motionScaleLimit_ = 0.5;
-  }
   if(motionState_ == 1)
   {
     if(ctl().t() >= motionStopEnd_ && ctl().footManager_->footstepQueue().empty())
@@ -421,8 +416,7 @@ void ManipManager::updateMotionScale()
     }
     return;
   }
-  if(!waypointQueue_.empty()
-     && std::abs(std::min(acceptedScale, motionScaleLimit_) - appliedMotionScale_) >= 0.1 - 1e-9)
+  if(!waypointQueue_.empty() && std::abs(acceptedScale - appliedMotionScale_) >= 0.1 - 1e-9)
   {
     beginMotionStop();
   }
@@ -494,7 +488,7 @@ void ManipManager::resumeMotion()
   objPoseFunc_->calcCoeff();
   const double start = ctl().t() + 1.0;
   motionRequest_.protectUntil(start + 2.0);
-  const double scale = std::min(motionRequest_.target(), motionScaleLimit_);
+  const double scale = motionRequest_.target();
   for(const auto & waypoint : remainingMotionWaypoints_)
   {
     waypointQueue_.emplace_back(start + waypoint.startTime / scale, start + waypoint.endTime / scale, waypoint.pose,
