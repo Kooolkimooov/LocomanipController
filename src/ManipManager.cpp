@@ -180,6 +180,25 @@ void ManipManager::addToGUI(mc_rtc::gui::StateBuilder & gui)
                  mc_rtc::gui::Label("LeftHandSurface", [this]() { return surfaceName(Hand::Left); }),
                  mc_rtc::gui::Label("RightHandSurface", [this]() { return surfaceName(Hand::Right); }));
 
+  gui.addElement({ctl().name(), config_.name, "MotionScale"}, mc_rtc::gui::ElementsStacking::Horizontal,
+                 mc_rtc::gui::Button("Hold", [this]() { setMotionScale(0.0); }),
+                 mc_rtc::gui::Button("Half", [this]() { setMotionScale(0.5); }),
+                 mc_rtc::gui::Button("Full", [this]() { setMotionScale(1.0); }));
+  gui.addElement(
+      {ctl().name(), config_.name, "MotionScale"},
+      mc_rtc::gui::NumberSlider(
+          "request", [this]() { return requestedMotionScale_; }, [this](double v) { setMotionScale(v); }, 0.0, 1.0),
+      mc_rtc::gui::Label("state",
+                         [this]() -> std::string {
+                           static const char * names[] = {"following", "braking", "holding"};
+                           return names[motionState_];
+                         }),
+      mc_rtc::gui::Label("applied", [this]() { return std::to_string(motionScale()); }),
+      mc_rtc::gui::Label("accepted", [this]() { return std::to_string(motionRequestScale()); }),
+      mc_rtc::gui::Label("filtered", [this]() { return std::to_string(motionFilteredScale()); }),
+      mc_rtc::gui::Label("requestDelay", [this]() { return std::to_string(motionRequestDelay()); }),
+      mc_rtc::gui::Label("stopCount", [this]() { return std::to_string(motionStopCount_); }));
+
   gui.addElement(
       {ctl().name(), config_.name, "Config"},
       mc_rtc::gui::Label("objPoseInterpolator", [this]() { return config_.objPoseInterpolator; }),
@@ -301,6 +320,12 @@ void ManipManager::addToLogger(mc_rtc::Logger & logger)
   logger.addLogEntry(config_.name + "_velMode", this,
                      [this]() -> std::string { return velModeData_.enabled_ ? "ON" : "OFF"; });
   logger.addLogEntry(config_.name + "_targetVel", this, [this]() { return velModeData_.targetVel_; });
+
+  MC_RTC_LOG_HELPER(config_.name + "_motionScale_request", requestedMotionScale_);
+  logger.addLogEntry(config_.name + "_motionScale_accepted", this, [this]() { return motionRequestScale(); });
+  logger.addLogEntry(config_.name + "_motionScale_applied", this, [this]() { return motionScale(); });
+  logger.addLogEntry(config_.name + "_motionState", this, [this]() { return motionState(); });
+  logger.addLogEntry(config_.name + "_motionStopCount", this, [this]() { return motionStopCount(); });
 }
 
 void ManipManager::removeFromLogger(mc_rtc::Logger & logger)
