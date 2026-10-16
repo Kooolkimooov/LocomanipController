@@ -38,8 +38,8 @@ void ConfigManipState::sharedPush()
     const auto & task = ctl().handTasks_.at(hand);
     auto wrench = task->targetWrench();
     wrench.force() = adaptForceProj_.cwiseProduct(task->surfacePose().rotation() * sharedForce_);
-    wrench.couple() = adaptMomentProj_.cwiseProduct(
-        adaptAlpha_ * task->measuredWrench().couple() + (1.0 - adaptAlpha_) * wrench.couple());
+    wrench.couple() = adaptMomentProj_.cwiseProduct(adaptAlpha_ * task->measuredWrench().couple()
+                                                    + (1.0 - adaptAlpha_) * wrench.couple());
 
     task->targetWrench(wrench);
     ctl().manipManager_->setRefHandWrench(hand, wrench, ctl().t(), ctl().dt());
@@ -49,6 +49,8 @@ void ConfigManipState::sharedPush()
 void ConfigManipState::start(mc_control::fsm::Controller & _ctl)
 {
   State::start(_ctl);
+
+  mc_rtc::log::info("{}", config_.dump(true, true));
 
   phase_ = 0;
 
@@ -247,43 +249,44 @@ bool ConfigManipState::run(mc_control::fsm::Controller &)
     }
     else if(adaptHandWrench_)
     {
-    double alpha = adaptAlpha_;
+      double alpha = adaptAlpha_;
 
-    Eigen::Vector3d force_projection = adaptForceProj_;
-    Eigen::Vector3d moment_projection = adaptMomentProj_;
+      Eigen::Vector3d force_projection = adaptForceProj_;
+      Eigen::Vector3d moment_projection = adaptMomentProj_;
 
-    auto rh_measured_wrench = ctl().handTasks_.at(Hand::Right)->measuredWrench();
-    auto lh_measured_wrench = ctl().handTasks_.at(Hand::Left)->measuredWrench();
+      auto rh_measured_wrench = ctl().handTasks_.at(Hand::Right)->measuredWrench();
+      auto lh_measured_wrench = ctl().handTasks_.at(Hand::Left)->measuredWrench();
 
-    auto rh_expected_wrench = ctl().handTasks_.at(Hand::Right)->targetWrench();
-    auto lh_expected_wrench = ctl().handTasks_.at(Hand::Left)->targetWrench();
+      auto rh_expected_wrench = ctl().handTasks_.at(Hand::Right)->targetWrench();
+      auto lh_expected_wrench = ctl().handTasks_.at(Hand::Left)->targetWrench();
 
-    auto rh_filtered_wrench = alpha * rh_measured_wrench + (1 - alpha) * rh_expected_wrench;
-    auto lh_filtered_wrench = alpha * lh_measured_wrench + (1 - alpha) * lh_expected_wrench;
+      auto rh_filtered_wrench = alpha * rh_measured_wrench + (1 - alpha) * rh_expected_wrench;
+      auto lh_filtered_wrench = alpha * lh_measured_wrench + (1 - alpha) * lh_expected_wrench;
 
-    // The hand frames are robot-specific and mirrored, so a projection meant to
-    // keep a world direction -- the horizontal plane, say -- has to be applied there.
-    auto project = [&](const Hand & hand, sva::ForceVecd wrench) {
-      if(!adaptWorldProj_)
+      // The hand frames are robot-specific and mirrored, so a projection meant to
+      // keep a world direction -- the horizontal plane, say -- has to be applied there.
+      auto project = [&](const Hand & hand, sva::ForceVecd wrench)
       {
-        wrench.force() = force_projection.cwiseProduct(wrench.force());
-        wrench.couple() = moment_projection.cwiseProduct(wrench.couple());
+        if(!adaptWorldProj_)
+        {
+          wrench.force() = force_projection.cwiseProduct(wrench.force());
+          wrench.couple() = moment_projection.cwiseProduct(wrench.couple());
+          return wrench;
+        }
+        const Eigen::Matrix3d & E = ctl().handTasks_.at(hand)->surfacePose().rotation();
+        wrench.force() = E * force_projection.cwiseProduct(E.transpose() * wrench.force());
+        wrench.couple() = E * moment_projection.cwiseProduct(E.transpose() * wrench.couple());
         return wrench;
-      }
-      const Eigen::Matrix3d & E = ctl().handTasks_.at(hand)->surfacePose().rotation();
-      wrench.force() = E * force_projection.cwiseProduct(E.transpose() * wrench.force());
-      wrench.couple() = E * moment_projection.cwiseProduct(E.transpose() * wrench.couple());
-      return wrench;
-    };
+      };
 
-    auto rh_target_wrench = project(Hand::Right, rh_filtered_wrench);
-    auto lh_target_wrench = project(Hand::Left, lh_filtered_wrench);
+      auto rh_target_wrench = project(Hand::Right, rh_filtered_wrench);
+      auto lh_target_wrench = project(Hand::Left, lh_filtered_wrench);
 
-    ctl().handTasks_.at(Hand::Right)->targetWrench(rh_target_wrench);
-    ctl().handTasks_.at(Hand::Left)->targetWrench(lh_target_wrench);
+      ctl().handTasks_.at(Hand::Right)->targetWrench(rh_target_wrench);
+      ctl().handTasks_.at(Hand::Left)->targetWrench(lh_target_wrench);
 
-    ctl().manipManager_->setRefHandWrench(Hand::Right, rh_target_wrench, ctl().t(), ctl().dt());
-    ctl().manipManager_->setRefHandWrench(Hand::Left, lh_target_wrench, ctl().t(), ctl().dt());
+      ctl().manipManager_->setRefHandWrench(Hand::Right, rh_target_wrench, ctl().t(), ctl().dt());
+      ctl().manipManager_->setRefHandWrench(Hand::Left, lh_target_wrench, ctl().t(), ctl().dt());
     }
 
     if(config_.has("configs") && config_("configs").has("CentroidalManager"))
