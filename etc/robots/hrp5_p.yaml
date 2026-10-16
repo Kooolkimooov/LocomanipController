@@ -91,7 +91,7 @@ states:
       # Local x is excluded because its measured force is noisy on HRP5P.
       # Local z scales the forward-force feedback and forward lean.
       HandWrenchAdaptation:
-        enable: true
-        alpha: 0.03
-        forceProjection: [0, 0, 0.98]
-        momentProjection: [0, 0, 0]
+          enable: false
+      #   alpha: 0.03
+      #   forceProjection: [0, 0, 0.98]
+      #   momentProjection: [0, 0, 0]
