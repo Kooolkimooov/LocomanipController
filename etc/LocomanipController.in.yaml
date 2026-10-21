@@ -314,7 +314,7 @@ CentroidalManager:
   horizonDt: 0.005 # [sec]
 
 
-# OverwriteConfigKeys: [NoSensors]
+OverwriteConfigKeys: [NoSensors]
 
 OverwriteConfigList:
   NoSensors:

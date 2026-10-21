@@ -92,6 +92,6 @@ states:
       # Local z scales the forward-force feedback and forward lean.
       HandWrenchAdaptation:
           enable: false
-      #   alpha: 0.03
-      #   forceProjection: [0, 0, 0.98]
-      #   momentProjection: [0, 0, 0]
+          # alpha: 003
+          # forceProjection: [0, 0, 0.98]
+          # momentProjection: [0, 0, 0]
