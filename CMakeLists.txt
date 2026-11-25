@@ -54,7 +54,7 @@ install(FILES ${CONFIG_OUT} DESTINATION ${MC_RTC_LIBDIR}/mc_controller/etc/)
 
 # Per-robot configuration, keyed by robot MODULE name and merged at the
 # configuration root before the FSM loads its states (see LocomanipController.cpp).
-set(ROBOTS hrp5_p jvrc1)
+set(ROBOTS hrp5_p jvrc1 g1_23dof g1_29dof)
 foreach(ROBOT ${ROBOTS})
   install_controller_robot_configuration(LocomanipController
                                          etc/robots/${ROBOT}.yaml)
