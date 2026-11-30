@@ -16,3 +16,8 @@ file(WRITE ${LMC_ROBOT_MODULE_PATH} "${LMC_ALIASES}")
 message("-- LMC_ROBOT_MODULE_PATH: ${LMC_ROBOT_MODULE_PATH}")
 
 install(FILES "${LMC_ROBOT_MODULE_PATH}" DESTINATION "${MC_ROBOTS_RUNTIME_INSTALL_PREFIX}/aliases/")
+
+# LMC/G1, LMC/G1_23dof and LMC/G1_29dof: mc_g1's modules with fake (always zero) force
+# sensors so the foot and hand impedance tasks can be built. Loaded through RobotLoader at
+# runtime, so mc_g1 is not a build dependency.
+add_robot(lmc_g1 src/g1_fake_ft.cpp)
