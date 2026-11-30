@@ -3,4 +3,4 @@
 
 cd ../../ || exit
 colcon build --merge-install || exit
-__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia mc_mujoco -f ./build/locomanip_controller/etc/mc_rtc.yaml
+__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia mc_mujoco --step-by-step -f ./build/locomanip_controller/etc/mc_rtc.yaml
