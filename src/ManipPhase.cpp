@@ -30,10 +30,32 @@ PreReach::PreReach(const Hand & hand, ManipManager * manipManager) : Base(ManipP
 
   // Set the end time of stiffness interpolation of hand task
   endTime_ = ctl().t() + manipManager_->config().preReachDuration;
+
+  // Straight pre-reach: slide the target from the current hand pose at full stiffness, so that the hand follows a
+  // straight line instead of the path the IK picks under the stiffness ramp
+  if(manipManager_->config().straightPreReach && endTime_ > ctl().t())
+  {
+    startPose_ = ctl().handTasks_.at(hand_)->surfacePose();
+    double stiffness = manipManager_->config().handTaskStiffness;
+    ctl().handTasks_.at(hand_)->setGains(stiffness, 2 * std::sqrt(stiffness));
+    preReachRatioFunc_ = std::make_shared<TrajColl::CubicInterpolator<double>>(
+        std::map<double, double>{{ctl().t(), 0.0}, {endTime_, 1.0}});
+  }
 }
 
 void PreReach::run()
 {
+  if(preReachRatioFunc_)
+  {
+    double ratio = (*preReachRatioFunc_)(std::min(ctl().t(), preReachRatioFunc_->endTime()));
+    ctl().handTasks_.at(hand_)->targetPose(
+        sva::interpolate(startPose_,
+                         manipManager_->config().preReachTranss.at(hand_)
+                             * manipManager_->config().objToHandTranss.at(hand_) * ctl().obj().posW(),
+                         ratio));
+    return;
+  }
+
   // Set stiffness of hand task
   double remainingDuration = std::max(endTime_ - ctl().t(), 1e-6);
   // This line differs from the optimal trajectory formulation, but it empirically gives a smooth IK solution

@@ -92,6 +92,14 @@ public:
     //! Pre-reach duration [sec]
     double preReachDuration = 2.0;
 
+    /** \brief Whether pre-reach moves the hand along a straight line.
+
+        If true, the hand target slides from the hand's pose at the start of pre-reach to the pre-reach pose
+        (cubic in time, rotation interpolated) at full stiffness. If false, the target is the pre-reach pose
+        from the start and the stiffness ramps up, which leaves the hand's path to the IK.
+    */
+    bool straightPreReach = false;
+
     //! Reach duration [sec]
     double reachDuration = 1.0;
 

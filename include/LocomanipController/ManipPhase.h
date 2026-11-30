@@ -1,5 +1,7 @@
 #pragma once
 
+#include <SpaceVecAlg/SpaceVecAlg>
+
 #include <TrajColl/CubicInterpolator.h>
 
 #include <LocomanipController/HandTypes.h>
@@ -122,6 +124,12 @@ public:
 protected:
   //! Phase end time [sec]
   double endTime_ = 0;
+
+  //! Hand pose at the start of the phase (straight pre-reach only)
+  sva::PTransformd startPose_ = sva::PTransformd::Identity();
+
+  //! Function to interpolate the ratio from the start pose to the pre-reach pose (straight pre-reach only)
+  std::shared_ptr<TrajColl::CubicInterpolator<double>> preReachRatioFunc_;
 };
 
 /** \brief Manipulation reach phase. */

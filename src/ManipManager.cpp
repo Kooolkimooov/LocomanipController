@@ -25,6 +25,7 @@ void ManipManager::Configuration::load(const mc_rtc::Configuration & mcRtcConfig
   mcRtcConfig("objVelTopic", objVelTopic);
   mcRtcConfig("handTaskStiffness", handTaskStiffness);
   mcRtcConfig("preReachDuration", preReachDuration);
+  mcRtcConfig("straightPreReach", straightPreReach);
   mcRtcConfig("reachDuration", reachDuration);
   mcRtcConfig("reachHandDistThre", reachHandDistThre);
 
@@ -209,6 +210,9 @@ void ManipManager::addToGUI(mc_rtc::gui::StateBuilder & gui)
       mc_rtc::gui::NumberInput(
           "preReachDuration", [this]() { return config_.preReachDuration; },
           [this](double v) { config_.preReachDuration = v; }),
+      mc_rtc::gui::Checkbox(
+          "straightPreReach", [this]() { return config_.straightPreReach; },
+          [this]() { config_.straightPreReach = !config_.straightPreReach; }),
       mc_rtc::gui::NumberInput(
           "reachDuration", [this]() { return config_.reachDuration; }, [this](double v) { config_.reachDuration = v; }),
       mc_rtc::gui::NumberInput(
