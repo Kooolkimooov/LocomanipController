@@ -27,19 +27,19 @@ links:
         appearance: { material: { diffuseColor: [ 0.5, 0.2, 0.3 ] }}
       -
         type: Shape
-        translation: [ -0.35, 0, 1.0 ]
+        translation: [ -0.35, 0, 0.95 ]
         rotation: [0, 0, 1, 0]
         geometry: { type: Cylinder, radius: 0.015, height: 0.8 }
         appearance: { material: { diffuseColor: [ 0.5, 0.2, 0.3 ] }}
       -
         type: Shape
-        translation: [ -0.175, 0.38, 0.825 ]
-        rotation: [0.707107, 0, 0.707107, 90]
-        geometry: { type: Cylinder, radius: 0.015, height: 0.52 }
+        translation: [ -0.175, 0.38, 0.8 ]
+        rotation: [0.650791, 0, 0.759257, 90]
+        geometry: { type: Cylinder, radius: 0.015, height: 0.486 }
         appearance: { material: { diffuseColor: [ 0.5, 0.2, 0.3 ] }}
       -
         type: Shape
-        translation: [ -0.175, -0.38, 0.825 ]
-        rotation: [0.707107, 0, 0.707107, 90]
-        geometry: { type: Cylinder, radius: 0.015, height: 0.52 }
+        translation: [ -0.175, -0.38, 0.8 ]
+        rotation: [0.650791, 0, 0.759257, 90]
+        geometry: { type: Cylinder, radius: 0.015, height: 0.486 }
         appearance: { material: { diffuseColor: [ 0.5, 0.2, 0.3 ] }}

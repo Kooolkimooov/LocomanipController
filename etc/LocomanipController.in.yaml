@@ -246,11 +246,11 @@ ManipManager:
   reachHandDistThre: 0.5 # [m]
   objToHandTranss:
     Left:
-      translation: [-0.35, 0.3, 1.0] # [m]
+      translation: [-0.35, 0.3, 0.95] # [m]
       # e.Quaterniond(e.AngleAxisd(np.pi, e.Vector3d.UnitX()).toRotationMatrix() * e.AngleAxisd(np.pi/2, e.Vector3d.UnitZ()).toRotationMatrix() * e.AngleAxisd(np.deg2rad(75), e.Vector3d.UnitX()).toRotationMatrix()).inverse()
       rotation: [-0.430459, -0.560986, 0.560986, -0.430459]
     Right:
-      translation: [-0.35, -0.3, 1.0] # [m]
+      translation: [-0.35, -0.3, 0.95] # [m]
       # e.Quaterniond(e.AngleAxisd(np.pi, e.Vector3d.UnitX()).toRotationMatrix() * e.AngleAxisd(-np.pi/2, e.Vector3d.UnitZ()).toRotationMatrix() * e.AngleAxisd(np.deg2rad(-75), e.Vector3d.UnitX()).toRotationMatrix()).inverse()
       rotation: [0.430459, -0.560986, -0.560986, -0.430459]
   preReachTranss:

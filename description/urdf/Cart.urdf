@@ -23,23 +23,23 @@
       <material name="green" />
     </visual>
     <visual>
-      <origin xyz="-0.35 0.0 1.0" rpy="1.57079632679 -0.0 -0.0" />
+      <origin xyz="-0.35 0.0 0.95" rpy="1.57079632679 -0.0 -0.0" />
       <geometry>
         <cylinder radius="0.015" length="0.8" />
       </geometry>
       <material name="green" />
     </visual>
     <visual>
-      <origin xyz="-0.175 0.38 0.825" rpy="2.52611294492 -0.523598775598 0.955316618125" />
+      <origin xyz="-0.175 0.38 0.8" rpy="0.0 -0.862170054667 0.0" />
       <geometry>
-        <cylinder radius="0.015" length="0.52" />
+        <cylinder radius="0.015" length="0.486" />
       </geometry>
       <material name="green" />
     </visual>
     <visual>
-      <origin xyz="-0.175 -0.38 0.825" rpy="2.52611294492 -0.523598775598 0.955316618125" />
+      <origin xyz="-0.175 -0.38 0.8" rpy="0.0 -0.862170054667 0.0" />
       <geometry>
-        <cylinder radius="0.015" length="0.52" />
+        <cylinder radius="0.015" length="0.486" />
       </geometry>
       <material name="green" />
     </visual>
