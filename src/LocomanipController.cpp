@@ -1,5 +1,14 @@
+#include <mc_rtc/gui/Checkbox.h>
+#include <mc_rtc/gui/Label.h>
+#include <mc_rtc/gui/NumberInput.h>
+#include <mc_tasks/FirstOrderImpedanceTask.h>
 #include <mc_tasks/ImpedanceTask.h>
 #include <mc_tasks/MetaTaskLoader.h>
+
+#include <RBDyn/FK.h>
+#include <RBDyn/FV.h>
+
+#include <algorithm>
 
 #include <BaselineWalkingController/FootManager.h>
 
@@ -101,18 +110,309 @@ LocomanipController::LocomanipController(mc_rbdyn::RobotModulePtr rm,
                         [this]() -> double { return manipManager_->motionRequestDelay(); });
   datastore().make_call("Locomanip::motionStopCount", [this]() -> double { return manipManager_->motionStopCount(); });
 
+  // Position control plus feedforward torque
+  if(config().has("TorqueFeedforward"))
+  {
+    torqueFeedforwardConfig_.load(config()("TorqueFeedforward"));
+  }
+  torqueFeedforwardId_ = std::make_shared<rbd::InverseDynamics>(robot().mb());
+  torqueFeedforwardTau_.setZero(static_cast<Eigen::Index>(robot().refJointOrder().size()));
+  torqueFeedforwardOffset_.setZero(static_cast<Eigen::Index>(robot().refJointOrder().size()));
+  torqueFeedforwardCommand_.setZero(static_cast<Eigen::Index>(robot().refJointOrder().size()));
+  logger().addLogEntry("TorqueFeedforward_enable", this, [this]() { return torqueFeedforwardConfig_.enable; });
+  logger().addLogEntry("TorqueFeedforward_interfaceGains", this, [this]() { return torqueFeedforwardInterfaceGains_; });
+  logger().addLogEntry("TorqueFeedforward_tau", this,
+                       [this]() -> const Eigen::VectorXd & { return torqueFeedforwardTau_; });
+  logger().addLogEntry("TorqueFeedforward_offset", this,
+                       [this]() -> const Eigen::VectorXd & { return torqueFeedforwardOffset_; });
+  logger().addLogEntry("TorqueFeedforward_command", this,
+                       [this]() -> const Eigen::VectorXd & { return torqueFeedforwardCommand_; });
+  logger().addLogEntry("TorqueFeedforward_baseResidual", this,
+                       [this]() -> const sva::ForceVecd & { return torqueFeedforwardBaseResidual_; });
+  gui()->addElement(
+      this, {name(), "TorqueFeedforward"},
+      mc_rtc::gui::Checkbox(
+          "enable", [this]() { return torqueFeedforwardConfig_.enable; },
+          [this]() { torqueFeedforwardConfig_.enable = !torqueFeedforwardConfig_.enable; }),
+      mc_rtc::gui::Checkbox(
+          "includeMotion", [this]() { return torqueFeedforwardConfig_.includeMotion; },
+          [this]() { torqueFeedforwardConfig_.includeMotion = !torqueFeedforwardConfig_.includeMotion; }),
+      mc_rtc::gui::NumberInput(
+          "feedforwardScale", [this]() { return torqueFeedforwardConfig_.feedforwardScale; },
+          [this](double v) { torqueFeedforwardConfig_.feedforwardScale = v; }),
+      mc_rtc::gui::NumberInput(
+          "maxOffset [rad]", [this]() { return torqueFeedforwardConfig_.maxOffset; },
+          [this](double v) { torqueFeedforwardConfig_.maxOffset = std::max(v, 0.0); }),
+      mc_rtc::gui::Label("mode", [this]() { return torqueFeedforwardConfig_.mode; }),
+      mc_rtc::gui::Label(
+          "PD gains from",
+          [this]() { return torqueFeedforwardInterfaceGains_ ? std::string("interface") : std::string("config"); }));
+
   mc_rtc::log::success("[LocomanipController] Constructed.");
+}
+
+void LocomanipController::TorqueFeedforwardConfig::load(const mc_rtc::Configuration & mcRtcConfig)
+{
+  mcRtcConfig("enable", enable);
+  mcRtcConfig("mode", mode);
+  if(mode != "PositionOffset" && mode != "Torque")
+  {
+    mc_rtc::log::error_and_throw(
+        "[LocomanipController] TorqueFeedforward mode must be PositionOffset or Torque, not {}.", mode);
+  }
+  mcRtcConfig("includeMotion", includeMotion);
+  mcRtcConfig("feedforwardScale", feedforwardScale);
+  mcRtcConfig("maxHorizontalForceRatio", maxHorizontalForceRatio);
+  mcRtcConfig("shareHorizontalForce", shareHorizontalForce);
+  mcRtcConfig("maxOffset", maxOffset);
+  if(mcRtcConfig.has("kp"))
+  {
+    kp = static_cast<std::map<std::string, double>>(mcRtcConfig("kp"));
+  }
+  if(mcRtcConfig.has("kd"))
+  {
+    kd = static_cast<std::map<std::string, double>>(mcRtcConfig("kd"));
+  }
 }
 
 void LocomanipController::reset(const mc_control::ControllerResetData & resetData)
 {
+  // The reset sets the joint positions: there is no offset to remove anymore
+  torqueFeedforwardApplied_ = false;
+
   BaselineWalkingController::reset(resetData);
 
   mc_rtc::log::success("[LocomanipController] Reset.");
 }
 
+void LocomanipController::applyTorqueFeedforward()
+{
+  auto & robot = this->robot();
+  const auto & refJointOrder = robot.refJointOrder();
+
+  // The PD gains the interface applies, so that the offset gives exactly the torque
+  std::vector<double> kp, kd;
+  const std::string gainsCall = robot.name() + "::GetPDGains";
+  torqueFeedforwardInterfaceGains_ =
+      datastore().has(gainsCall)
+      && datastore().call<bool, std::vector<double> &, std::vector<double> &>(gainsCall, kp, kd)
+      && kp.size() == refJointOrder.size();
+
+  // Joint torques of the planned motion: inverse dynamics with gravity and the ground wrenches on the feet that
+  // the CentroidalManager distributed (the QP is kinematic: it computes no torque, and the feet are tasks, not
+  // contacts)
+  auto & mbc = torqueFeedforwardMbc_;
+  mbc = robot.mbc();
+  if(!torqueFeedforwardConfig_.includeMotion)
+  {
+    for(auto & alpha : mbc.alpha)
+    {
+      std::fill(alpha.begin(), alpha.end(), 0.0);
+    }
+    for(auto & alphaD : mbc.alphaD)
+    {
+      std::fill(alphaD.begin(), alphaD.end(), 0.0);
+    }
+  }
+  rbd::forwardKinematics(robot.mb(), mbc);
+  rbd::forwardVelocity(robot.mb(), mbc);
+  std::fill(mbc.force.begin(), mbc.force.end(), sva::ForceVecd::Zero());
+  // Foot forces in world orientation (applied at each foot frame origin), for the horizontal force sharing
+  std::map<BWC::Foot, Eigen::Vector3d> footForceW;
+  Eigen::Vector3d totalForceW = Eigen::Vector3d::Zero();
+  for(const auto & foot : BWC::Feet::Both)
+  {
+    const auto & footTask = footTasks_.at(foot);
+    footForceW[foot] = footTask->frame().position().rotation().transpose() * footTask->targetWrench().force();
+    totalForceW += footForceW[foot];
+  }
+  if(torqueFeedforwardConfig_.shareHorizontalForce && totalForceW.z() > 1.0)
+  {
+    Eigen::Vector2d totalHorizontal = totalForceW.head<2>();
+    if(torqueFeedforwardConfig_.maxHorizontalForceRatio > 0.0
+       && totalHorizontal.norm() > torqueFeedforwardConfig_.maxHorizontalForceRatio * totalForceW.z())
+    {
+      totalHorizontal *= torqueFeedforwardConfig_.maxHorizontalForceRatio * totalForceW.z() / totalHorizontal.norm();
+    }
+    for(const auto & foot : BWC::Feet::Both)
+    {
+      footForceW[foot].head<2>() = std::max(footForceW[foot].z(), 0.0) / totalForceW.z() * totalHorizontal;
+    }
+  }
+  for(const auto & foot : BWC::Feet::Both)
+  {
+    const auto & footTask = footTasks_.at(foot);
+    const auto & frame = footTask->frame();
+    // The target wrench is in the foot frame; RBDyn wants the external wrench in the world frame
+    sva::ForceVecd footWrench = footTask->targetWrench();
+    if(torqueFeedforwardConfig_.shareHorizontalForce)
+    {
+      // Same roll and pitch couple about the foot frame origin (same CoP), shared force, no yaw couple (an internal
+      // twist between the feet as well)
+      Eigen::Vector3d couple = footWrench.couple();
+      couple.z() = 0.0;
+      footWrench = sva::ForceVecd(couple, frame.position().rotation() * footForceW[foot]);
+    }
+    else if(torqueFeedforwardConfig_.maxHorizontalForceRatio > 0.0)
+    {
+      // Limit the horizontal force in the foot frame, which keeps the CoP
+      const double maxHorizontal =
+          torqueFeedforwardConfig_.maxHorizontalForceRatio * std::max(footWrench.force().z(), 0.0);
+      const double horizontal = footWrench.force().head<2>().norm();
+      if(horizontal > maxHorizontal)
+      {
+        Eigen::Vector3d force = footWrench.force();
+        force.head<2>() *= maxHorizontal / horizontal;
+        footWrench = sva::ForceVecd(footWrench.couple(), force);
+      }
+    }
+    auto & bodyForce = mbc.force[robot.bodyIndexByName(frame.body())];
+    bodyForce = bodyForce + frame.position().transMul(footWrench);
+  }
+  // Residual on the floating base: the free joint's generalized force is the (couple, force) on the root body, in the
+  // root body frame
+  auto baseResidual = [&mbc]() -> sva::ForceVecd
+  {
+    const auto & baseTorque = mbc.jointTorque[0];
+    return baseTorque.size() == 6 ? sva::ForceVecd(Eigen::Vector3d(baseTorque[0], baseTorque[1], baseTorque[2]),
+                                                   Eigen::Vector3d(baseTorque[3], baseTorque[4], baseTorque[5]))
+                                  : sva::ForceVecd::Zero();
+  };
+  torqueFeedforwardId_->inverseDynamics(robot.mb(), mbc);
+  torqueFeedforwardBaseResidual_ = baseResidual();
+
+  const bool torqueMode = torqueFeedforwardConfig_.mode == "Torque";
+  if(!torqueMode)
+  {
+    clearTorqueCommand();
+  }
+  // Torque mode: the measured joint state, from the encoders (fresh from the interface each cycle)
+  const auto & encoders = robot.encoderValues();
+  const auto & encoderVelocities = robot.encoderVelocities();
+  const bool haveEncoders = encoders.size() == refJointOrder.size() && encoderVelocities.size() == refJointOrder.size();
+
+  torqueFeedforwardQpQ_ = robot.mbc().q;
+  torqueFeedforwardTau_.setZero();
+  torqueFeedforwardOffset_.setZero();
+  torqueFeedforwardCommand_.setZero();
+  for(size_t i = 0; i < refJointOrder.size(); i++)
+  {
+    const auto & jointName = refJointOrder[i];
+    if(!robot.hasJoint(jointName))
+    {
+      continue;
+    }
+    const auto jointIdx = robot.jointIndexByName(jointName);
+    if(robot.mbc().q[jointIdx].size() != 1 || mbc.jointTorque[jointIdx].size() != 1)
+    {
+      continue;
+    }
+
+    // Logged unscaled, so that a run without feedforward still shows what it would have been
+    torqueFeedforwardTau_(static_cast<Eigen::Index>(i)) = mbc.jointTorque[jointIdx][0];
+    const double tau = torqueFeedforwardConfig_.feedforwardScale * mbc.jointTorque[jointIdx][0];
+
+    if(torqueMode)
+    {
+      // tau_command = kp (q_ref - q) + kd (alpha_ref - alpha) + tau, the PD the interface does in Position mode
+      double jointKp = 0.0;
+      double jointKd = 0.0;
+      if(torqueFeedforwardInterfaceGains_)
+      {
+        jointKp = kp[i];
+        jointKd = kd[i];
+      }
+      else
+      {
+        jointKp = torqueFeedforwardConfig_.kp.count(jointName) ? torqueFeedforwardConfig_.kp.at(jointName) : 0.0;
+        jointKd = torqueFeedforwardConfig_.kd.count(jointName) ? torqueFeedforwardConfig_.kd.at(jointName) : 0.0;
+      }
+      const double q = haveEncoders ? encoders[i] : realRobot().mbc().q[jointIdx][0];
+      const double alpha = haveEncoders ? encoderVelocities[i] : realRobot().mbc().alpha[jointIdx][0];
+      double command =
+          jointKp * (robot.mbc().q[jointIdx][0] - q) + jointKd * (robot.mbc().alpha[jointIdx][0] - alpha) + tau;
+      if(robot.tl()[jointIdx].size() == 1 && robot.tu()[jointIdx].size() == 1)
+      {
+        command = std::clamp(command, robot.tl()[jointIdx][0], robot.tu()[jointIdx][0]);
+      }
+      robot.mbc().jointTorque[jointIdx][0] = command;
+      torqueFeedforwardCommand_(static_cast<Eigen::Index>(i)) = command;
+      continue;
+    }
+
+    double jointKp = 0.0;
+    if(torqueFeedforwardInterfaceGains_)
+    {
+      jointKp = kp[i];
+    }
+    else if(torqueFeedforwardConfig_.kp.count(jointName))
+    {
+      jointKp = torqueFeedforwardConfig_.kp.at(jointName);
+    }
+    if(jointKp <= 0.0)
+    {
+      continue;
+    }
+
+    // kp (q_ref + tau / kp - q) = kp (q_ref - q) + tau
+    const double offset =
+        std::clamp(tau / jointKp, -torqueFeedforwardConfig_.maxOffset, torqueFeedforwardConfig_.maxOffset);
+    robot.mbc().q[jointIdx][0] += offset;
+    torqueFeedforwardOffset_(static_cast<Eigen::Index>(i)) = offset;
+  }
+  torqueFeedforwardApplied_ = !torqueMode;
+  if(torqueMode)
+  {
+    torqueFeedforwardTorqueSent_ = true;
+    setControlMode("Torque");
+  }
+}
+
+void LocomanipController::clearTorqueCommand()
+{
+  if(!torqueFeedforwardTorqueSent_)
+  {
+    return;
+  }
+  // A zero joint torque makes upstream mc_mujoco (--torque-control) fall back to its PD
+  for(auto & jointTorque : robot().mbc().jointTorque)
+  {
+    std::fill(jointTorque.begin(), jointTorque.end(), 0.0);
+  }
+  torqueFeedforwardCommand_.setZero();
+  torqueFeedforwardTorqueSent_ = false;
+  setControlMode("Position");
+}
+
+void LocomanipController::setControlMode(const std::string & mode)
+{
+  // Read by mc_unitree and by mc_mujoco forks that switch control mode at runtime
+  if(datastore().has("ControlMode"))
+  {
+    datastore().assign<std::string>("ControlMode", mode);
+  }
+  else
+  {
+    datastore().make<std::string>("ControlMode", mode);
+  }
+}
+
+void LocomanipController::removeTorqueFeedforward()
+{
+  if(!torqueFeedforwardApplied_)
+  {
+    return;
+  }
+  // Only the joint positions were offset (no forward kinematics), so this restores the QP state exactly
+  robot().mbc().q = torqueFeedforwardQpQ_;
+  torqueFeedforwardApplied_ = false;
+}
+
 bool LocomanipController::run()
 {
+  // The interface has read last cycle's command: give the QP back the positions it integrated
+  removeTorqueFeedforward();
+
   if(exitController_)
   {
     return false;
@@ -129,11 +429,28 @@ bool LocomanipController::run()
     centroidalManager_->update();
   }
 
-  return mc_control::fsm::Controller::run();
+  const bool success = mc_control::fsm::Controller::run();
+
+  // Send the joint torque of the planned motion as a feedforward on top of the interface's joint PD
+  if(success && torqueFeedforwardConfig_.enable)
+  {
+    applyTorqueFeedforward();
+  }
+  else
+  {
+    clearTorqueCommand();
+    torqueFeedforwardTau_.setZero();
+    torqueFeedforwardOffset_.setZero();
+  }
+
+  return success;
 }
 
 void LocomanipController::stop()
 {
+  removeTorqueFeedforward();
+  clearTorqueCommand();
+
   // Clean up tasks
   for(const auto & hand : Hands::Both)
   {

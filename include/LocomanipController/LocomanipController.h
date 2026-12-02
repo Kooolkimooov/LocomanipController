@@ -1,5 +1,7 @@
 #pragma once
 
+#include <RBDyn/ID.h>
+
 #include <BaselineWalkingController/BaselineWalkingController.h>
 
 #include <LocomanipController/HandTypes.h>
@@ -82,5 +84,107 @@ public:
 
   //! Flag to exit the controller
   bool exitController_ = false;
+
+protected:
+  /** \brief Configuration of position control plus feedforward torque.
+
+      The joint torque of the planned motion (inverse dynamics of the QP's joint positions, velocities and
+      accelerations, with gravity and the foot wrenches distributed by the CentroidalManager) is added to the
+      position command of the interface's joint PD as an offset tau / kp, so that the interface applies
+      kp (q_ref - q) + kd (alpha_ref - alpha) + tau. kp is read from the interface ("<robot>::GetPDGains",
+      provided by mc_mujoco and mc_unitree), or from kp when the interface does not provide it.
+
+      In Torque mode the controller instead computes that whole torque itself, from the encoders, with the interface's
+      PD gains (or kp / kd when the interface does not provide them), and sends it as the joint torque command
+      (datastore "ControlMode" set to "Torque"; run upstream mc_mujoco with --torque-control).
+  */
+  struct TorqueFeedforwardConfig
+  {
+    //! Whether to add the feedforward torque
+    bool enable = false;
+
+    //! Output: "PositionOffset" (offset of the position command) or "Torque" (joint torque command)
+    std::string mode = "PositionOffset";
+
+    //! Joint PD damping used in Torque mode when the interface does not provide its gains [Nm s/rad]
+    std::map<std::string, double> kd;
+
+    //! Whether the torque includes the planned joint velocities and accelerations (else gravity and contacts only)
+    bool includeMotion = true;
+
+    //! Scale of the feedforward torque (0: none, e.g. to compare with the PD alone in Torque mode)
+    double feedforwardScale = 1.0;
+
+    /** \brief Maximum ratio of horizontal to vertical force of each foot wrench used for the torque (<= 0: no limit).
+
+        With a large DCM error the CentroidalManager's control ZMP leaves the support region and its wrench asks for a
+        horizontal force no ZMP inside the soles could produce (e.g. 150 N forward on the 33 kg G1); turned into joint
+        torques, it pushes the legs far from their command. With the ZMP inside the support, the LIPM ratio is
+        (CoM - ZMP) / CoM height, about 0.2 at most.
+    */
+    double maxHorizontalForceRatio = 0.0;
+
+    /** \brief Whether the feet share the total horizontal force in proportion to their vertical force.
+
+        The CentroidalManager's wrench distribution can give the two feet unequal horizontal forces (internal
+        forces that do not move the CoM). Turned into joint torques they twist the robot on its soles (yaw drift)
+        and load the hips. Each foot keeps its CoP but loses its yaw couple (internal twist as well). With
+        maxHorizontalForceRatio, the limit then applies to the total.
+    */
+    bool shareHorizontalForce = false;
+
+    //! Maximum position offset [rad]
+    double maxOffset = 0.3;
+
+    //! Joint PD stiffness used when the interface does not provide its gains [Nm/rad]
+    std::map<std::string, double> kp;
+
+    /** \brief Load mc_rtc configuration.
+        \param mcRtcConfig mc_rtc configuration
+    */
+    void load(const mc_rtc::Configuration & mcRtcConfig);
+  };
+
+  /** \brief Offset the joint position command by the feedforward torque (end of run()). */
+  void applyTorqueFeedforward();
+
+  /** \brief Give the QP back the joint positions it integrated (start of run()). */
+  void removeTorqueFeedforward();
+
+  /** \brief Zero the Torque mode joint torque command and go back to Position mode. */
+  void clearTorqueCommand();
+
+  /** \brief Set the datastore "ControlMode" ("Position" or "Torque") read by the interface. */
+  void setControlMode(const std::string & mode);
+
+protected:
+  //! Configuration of position control plus feedforward torque
+  TorqueFeedforwardConfig torqueFeedforwardConfig_;
+
+  //! Joint positions integrated by the QP, before the feedforward offset
+  std::vector<std::vector<double>> torqueFeedforwardQpQ_;
+
+  //! Inverse dynamics of the control robot, and the configuration it runs on (a copy of the control robot's)
+  std::shared_ptr<rbd::InverseDynamics> torqueFeedforwardId_;
+  rbd::MultiBodyConfig torqueFeedforwardMbc_;
+
+  //! Residual wrench on the floating base [N, Nm]: the part of the planned motion the foot wrenches do not explain
+  sva::ForceVecd torqueFeedforwardBaseResidual_ = sva::ForceVecd::Zero();
+
+  //! Whether the joint positions currently hold the feedforward offset
+  bool torqueFeedforwardApplied_ = false;
+
+  //! Whether the PD gains came from the interface in the last control cycle
+  bool torqueFeedforwardInterfaceGains_ = false;
+
+  //! Feedforward torque [Nm] and position offset [rad], in reference joint order (for logging)
+  Eigen::VectorXd torqueFeedforwardTau_;
+  Eigen::VectorXd torqueFeedforwardOffset_;
+
+  //! Torque mode: joint torque command [Nm], in reference joint order (for logging)
+  Eigen::VectorXd torqueFeedforwardCommand_;
+
+  //! Whether the joint torque command currently holds a Torque mode command
+  bool torqueFeedforwardTorqueSent_ = false;
 };
 } // namespace LMC
