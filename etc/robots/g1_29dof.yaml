@@ -13,6 +13,32 @@
 # Values were derived from g1_description's URDF at the module's stance (pelvis at
 # 0.75 m, CoM at 0.68 m, feet 0.237 m apart); the gains are the base ones, untuned.
 
+# Position control plus feedforward torque. G1's joints are PD position controlled (mc_mujoco and
+# mc_unitree Position mode: kp 300 legs and waist, 80 arms, 40 wrists), and with the position command
+# alone the joints sag under load: the stance hip roll lags its command by ~8 deg at each lift-off,
+# the swing foot lands ~12 cm inward and the robot falls within three steps; the arms hold the hands
+# 3-5 cm low. TorqueFeedforward computes the joint torques of the planned motion (inverse dynamics
+# with gravity and the foot wrenches the CentroidalManager distributes) and sends them on top of the
+# interface's PD, as a position offset tau / kp with kp read from the interface.
+TorqueFeedforward:
+  enable: true
+  maxOffset: 0.3 # [rad]
+  # The CentroidalManager's foot wrenches can ask for more horizontal force than a ZMP inside the soles allows
+  # (150 N forward with a large DCM error) and split it unequally between the feet; as joint torques, that bends the
+  # legs (54 Nm on a hip) and twists the robot on its soles (48 deg yaw drift over 3 m). Limit the total to 0.15 of
+  # the vertical force and share it between the feet by their load.
+  maxHorizontalForceRatio: 0.15
+  shareHorizontalForce: true
+
+# Balance feedback. NoSensors turns off the CentroidalManager's DCM feedback, which only moves the foot wrenches;
+# TorqueFeedforward turns those wrenches into joint torques, so with it the feedback works without F/T sensors.
+# In mc_mujoco at the real gains, dcmGainP (2.0) from 1.5 to 3.0 walked 3 m forward, 0.5 m sideways, 0.5 m
+# backward, 90 deg turns and 1 m + 0.3 m with a 45 deg turn without falling; without it G1 fell within 3 steps.
+OverwriteConfigList:
+  NoSensors:
+    CentroidalManager:
+      enableZmpFeedback: true
+
 robots:
   # Where the cart starts: its bar at x = 0.40, 0.37 m ahead of the feet midpoint.
   # mc_mjlab has no G1 profile yet; one must place the cart the same.
@@ -55,8 +81,10 @@ robots:
 
     FootManager:
       footstepDuration: 0.7 # [sec]
-      doubleSupportRatio: 0.15 # []
-      deltaTransLimit: [0.1, 0.06, 12.5] # (x [m], y [m], theta [deg])
+      # The soles are narrow: the weight has to be over the next foot before the swing starts, and sideways steps of
+      # 6 cm (30 cm stance) needed more sway than the ankles can hold (0.15 and 0.06 fell walking sideways).
+      doubleSupportRatio: 0.3 # []
+      deltaTransLimit: [0.1, 0.04, 12.5] # (x [m], y [m], theta [deg])
       midToFootTranss:
         Left:
           translation: [0, 0.1185, 0] # [m]
@@ -112,6 +140,9 @@ robots:
       # Move to the pre-reach pose along a straight line. Left to the IK, the hand arcs out and
       # forward while it turns fingers-up, and its fingertips hit the bar's ends.
       straightPreReach: true
+      # Walking with the cart: the same gait as FootManager's, the one validated walking alone.
+      footstepDuration: 0.7 # [sec]
+      doubleSupportRatio: 0.3 # []
       # No grippers: Reach goes straight to Hold, and release skips Ungrasp.
       graspCommands: []
       ungraspCommands: []
