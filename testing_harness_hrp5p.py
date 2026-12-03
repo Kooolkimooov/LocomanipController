@@ -8,9 +8,13 @@ fallen robot leaves the FSM stuck -- is killed instead of hanging.
 
 import argparse
 import collections
+import contextlib
 import os
+import queue
 import shutil
+import signal
 import subprocess
+import threading
 import time
 import xml.etree.ElementTree as ET
 
@@ -318,52 +322,67 @@ def set_adaptation(arm: str) -> None:
 
 
 def run_test(timeout: float) -> str:
-    """Build, install and simulate; stop on whichever verdict the FSM reaches.
-
-    JVRC1 walks the FSM to Exit even after falling, which is why
-    testing_harness.py needs no cap. HRP5P does not: a lost robot ends in
-    "QP failed to run()" inside the push state and the executor never advances,
-    so mc_mujoco would simulate forever. Watching for either marker ends a
-    decided run immediately instead of waiting out a clock.
-    """
+    """Run one HRP5P push and watch for a verdict until the wall-clock deadline."""
     process = subprocess.Popen(
-        BASE_DIR + "build_and_run",
+        [BASE_DIR + "build_and_run", "--robot", "HRP5P"],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        errors="replace",
         bufsize=1,
+        start_new_session=True,
     )
+    stdout = process.stdout
+    assert stdout is not None
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def read_output() -> None:
+        try:
+            for line in stdout:
+                lines.put(line.rstrip())
+        finally:
+            lines.put(None)
+
+    reader = threading.Thread(target=read_output)
+    reader.start()
     verdict = "timeout"
     deadline = time.monotonic() + timeout
     tail: collections.deque[str] = collections.deque(maxlen=15)
-    pushed = False
     settled: float | None = None
-    assert process.stdout is not None
-    for line in process.stdout:
-        tail.append(line.rstrip())
-        # The robot often topples once it lets go of the handle, which says nothing
-        # about whether it could push the load; score that as a completed push.
-        if "Starting state LMC::Pause_" in line:
-            pushed = True
-            settled = time.monotonic() + PAUSE_SETTLE_S
-        if "QP failed to run()" in line:
-            verdict = "pushed" if pushed else "qp_failed"
-            break
-        # LMC::Pause_ holds rather than reaching LMC::Exit_, so the settle window
-        # is what says the robot survived the release.
-        if settled is not None and time.monotonic() > settled:
-            verdict = "completed"
-            break
-        if time.monotonic() > deadline:
-            break
-    if process.poll() is None:
-        process.kill()
+    try:
+        while True:
+            now = time.monotonic()
+            if settled is not None and now >= settled:
+                verdict = "completed"
+                break
+            if now >= deadline:
+                break
+            next_check = deadline if settled is None else min(deadline, settled)
+            try:
+                line = lines.get(timeout=next_check - now)
+            except queue.Empty:
+                continue
+            if line is None:
+                break
+            tail.append(line)
+            # A fall during release still counts as a completed push.
+            if "Starting state LMC::Pause_" in line:
+                settled = time.monotonic() + PAUSE_SETTLE_S
+            if "QP failed to run()" in line:
+                verdict = "pushed" if settled is not None else "qp_failed"
+                break
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=5)
+            reader.join(timeout=1)
+        if process.poll() is None or reader.is_alive():
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
         process.wait()
-    subprocess.run(["pkill", "-x", "mc_mujoco"], check=False)
-    # The next run cannot bind ipc:///tmp/mc_rtc_pub.ipc until this one is reaped,
-    # and it aborts rather than waiting.
-    while subprocess.run(["pgrep", "-x", "mc_mujoco"], capture_output=True).returncode == 0:
-        time.sleep(0.5)
+        reader.join()
+        stdout.close()
     # An undecided run is a broken one (build error, failed startup); its last
     # lines are the only record of why, since the rest is discarded.
     if verdict == "timeout":

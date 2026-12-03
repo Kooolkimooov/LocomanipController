@@ -97,6 +97,7 @@ protected:
       In Torque mode the controller instead computes that whole torque itself, from the encoders, with the interface's
       PD gains (or kp / kd when the interface does not provide them), and sends it as the joint torque command
       (datastore "ControlMode" set to "Torque"; run upstream mc_mujoco with --torque-control).
+      Torque mode requires finite positive kp and finite nonnegative kd for every controlled joint.
   */
   struct TorqueFeedforwardConfig
   {
@@ -176,6 +177,9 @@ protected:
 
   //! Whether the PD gains came from the interface in the last control cycle
   bool torqueFeedforwardInterfaceGains_ = false;
+
+  //! Whether Torque mode is waiting for a complete set of usable PD gains
+  bool torqueFeedforwardWaitingForGains_ = false;
 
   //! Feedforward torque [Nm] and position offset [rad], in reference joint order (for logging)
   Eigen::VectorXd torqueFeedforwardTau_;

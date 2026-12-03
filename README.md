@@ -118,6 +118,38 @@ $ cp .github/workflows/config/PushCartWaypoint.yaml ~/.config/mc_rtc/controllers
 ```
 
 ### Simulation execution
+
+`./build_and_run` starts the MuJoCo cart demo with continuous stepping and `LMC/G1`.
+Before running it, install [mc_g1](https://github.com/bastien-muraccioli/mc_g1) and
+[g1_description](https://github.com/bastien-muraccioli/g1_description), and install
+the MuJoCo model and PD gains from [g1_mj_description](https://github.com/bastien-muraccioli/g1_mj_description).
+The default `LMC/G1` uses mc_g1's `G1` alias for the 29-DoF rev 1.0 model.
+
+Pass `--robot HRP5P` or `--robot JVRC1` to select another installed robot.
+Append `--step-by-step` to start paused. `./build_and_run --robot HRP5P --step-by-step` combines both options.
+
+#### G1 cart mass sweep
+
+The 2026-12-03 headless MuJoCo sweep used the shipped `LMC/G1` 29-DoF rev 1.0
+profile, including position-offset torque feedforward and DCM feedback. The cart
+mass was matched between the simulated model and the controller URDF for each
+trial. The cart geometry, inertia, friction, and push trajectory were held fixed.
+
+A fall was recorded when the ground-truth pelvis height dropped below 0.45 m
+or the pelvis tilted more than 45° from vertical. Upright trials ran for 85 s
+of simulated time, including the push, release, and settling period.
+
+The sweep covered 10–30 kg in 2 kg steps, then 20–22 kg in 0.25 kg steps. Across
+20 trials at 18 masses, the observed upright cutoff was **21.00–21.25 kg**.
+The two trials at each boundary mass produced the same result.
+
+| Cart mass | Upright outcome | Minimum pelvis height | Maximum pelvis tilt |
+| ---: | --- | ---: | ---: |
+| 21.00 kg | Stayed upright for 85 s in both trials | 0.734 m | 7.0° |
+| 21.25 kg | Fell at 12.30 s in both trials | 0.044 m | 91.2° |
+
+#### Choreonoid
+
 ```bash
 # Terminal 1
 $ source ~/ros/ws_lmc/devel/setup.bash

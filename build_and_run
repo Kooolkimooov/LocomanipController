@@ -1,6 +1,30 @@
 #!/bin/sh
 # Build and run the controller using nvidia gpu when the latter is set on on-demand mode.
 
-cd ../../ || exit
+robot=
+if [ "${1:-}" = "--robot" ]; then
+  if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+    printf '%s\n' 'Usage: build_and_run [--robot MODULE] [mc_mujoco options]' >&2
+    exit 2
+  fi
+  robot=$2
+  shift 2
+fi
+
+cd "$(dirname "$0")/../.." || exit
 colcon build --merge-install || exit
-__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia mc_mujoco --step-by-step -f ./build/locomanip_controller/etc/mc_rtc.yaml
+
+config=./build/locomanip_controller/etc/mc_rtc.yaml
+if [ -n "$robot" ]; then
+  config_dir=$(mktemp -d) || exit
+  config_override=$config_dir/mc_rtc.yaml
+  trap 'rm -f "$config_override"; rmdir "$config_dir"' 0
+  trap 'exit 1' HUP INT TERM
+  quoted_robot=$(printf '%s' "$robot" | sed "s/'/''/g") || exit
+  {
+    sed '/^MainRobot:/d' "$config" && printf "MainRobot: '%s'\n" "$quoted_robot"
+  } > "$config_override" || exit
+  config=$config_override
+fi
+
+__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia mc_mujoco -f "$config" "$@"

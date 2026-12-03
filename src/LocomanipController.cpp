@@ -9,6 +9,8 @@
 #include <RBDyn/FV.h>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 #include <BaselineWalkingController/FootManager.h>
 
@@ -144,9 +146,11 @@ LocomanipController::LocomanipController(mc_rbdyn::RobotModulePtr rm,
           "maxOffset [rad]", [this]() { return torqueFeedforwardConfig_.maxOffset; },
           [this](double v) { torqueFeedforwardConfig_.maxOffset = std::max(v, 0.0); }),
       mc_rtc::gui::Label("mode", [this]() { return torqueFeedforwardConfig_.mode; }),
-      mc_rtc::gui::Label(
-          "PD gains from",
-          [this]() { return torqueFeedforwardInterfaceGains_ ? std::string("interface") : std::string("config"); }));
+      mc_rtc::gui::Label("PD gains from", [this]() -> std::string
+                         {
+                           if(torqueFeedforwardWaitingForGains_) { return "unavailable"; }
+                           return torqueFeedforwardInterfaceGains_ ? "interface" : "config";
+                         }));
 
   mc_rtc::log::success("[LocomanipController] Constructed.");
 }
@@ -165,6 +169,10 @@ void LocomanipController::TorqueFeedforwardConfig::load(const mc_rtc::Configurat
   mcRtcConfig("maxHorizontalForceRatio", maxHorizontalForceRatio);
   mcRtcConfig("shareHorizontalForce", shareHorizontalForce);
   mcRtcConfig("maxOffset", maxOffset);
+  if(!std::isfinite(maxOffset) || maxOffset < 0.0)
+  {
+    mc_rtc::log::error_and_throw("[LocomanipController] TorqueFeedforward maxOffset must be finite and nonnegative.");
+  }
   if(mcRtcConfig.has("kp"))
   {
     kp = static_cast<std::map<std::string, double>>(mcRtcConfig("kp"));
@@ -179,6 +187,8 @@ void LocomanipController::reset(const mc_control::ControllerResetData & resetDat
 {
   // The reset sets the joint positions: there is no offset to remove anymore
   torqueFeedforwardApplied_ = false;
+  clearTorqueCommand();
+  torqueFeedforwardWaitingForGains_ = false;
 
   BaselineWalkingController::reset(resetData);
 
@@ -189,14 +199,65 @@ void LocomanipController::applyTorqueFeedforward()
 {
   auto & robot = this->robot();
   const auto & refJointOrder = robot.refJointOrder();
+  const bool torqueMode = torqueFeedforwardConfig_.mode == "Torque";
+
+  torqueFeedforwardTau_.setZero();
+  torqueFeedforwardOffset_.setZero();
+  torqueFeedforwardCommand_.setZero();
 
   // The PD gains the interface applies, so that the offset gives exactly the torque
   std::vector<double> kp, kd;
+  auto validTorqueGains = [&]()
+  {
+    if(kp.size() != refJointOrder.size() || kd.size() != refJointOrder.size()) { return false; }
+
+    bool hasControlledJoint = false;
+    for(size_t i = 0; i < refJointOrder.size(); i++)
+    {
+      const auto & jointName = refJointOrder[i];
+      if(!robot.hasJoint(jointName)) { continue; }
+      const auto jointIdx = robot.jointIndexByName(jointName);
+      if(robot.mbc().q[jointIdx].size() != 1 || robot.mb().joint(jointIdx).dof() != 1) { continue; }
+
+      hasControlledJoint = true;
+      if(!std::isfinite(kp[i]) || kp[i] <= 0.0 || !std::isfinite(kd[i]) || kd[i] < 0.0) { return false; }
+    }
+    return hasControlledJoint;
+  };
   const std::string gainsCall = robot.name() + "::GetPDGains";
   torqueFeedforwardInterfaceGains_ =
       datastore().has(gainsCall)
       && datastore().call<bool, std::vector<double> &, std::vector<double> &>(gainsCall, kp, kd)
-      && kp.size() == refJointOrder.size();
+      && kp.size() == refJointOrder.size() && (!torqueMode || validTorqueGains());
+  if(!torqueFeedforwardInterfaceGains_)
+  {
+    const auto & config = torqueFeedforwardConfig_;
+    const double missingGain = std::numeric_limits<double>::quiet_NaN();
+    kp.assign(refJointOrder.size(), missingGain);
+    kd.assign(refJointOrder.size(), missingGain);
+    for(size_t i = 0; i < refJointOrder.size(); i++)
+    {
+      const auto & jointName = refJointOrder[i];
+      const auto stiffness = config.kp.find(jointName);
+      const auto damping = config.kd.find(jointName);
+      if(stiffness != config.kp.end()) { kp[i] = stiffness->second; }
+      if(damping != config.kd.end()) { kd[i] = damping->second; }
+    }
+    if(torqueMode && !validTorqueGains())
+    {
+      clearTorqueCommand();
+      setControlMode("Position");
+      torqueFeedforwardBaseResidual_ = sva::ForceVecd::Zero();
+      if(!torqueFeedforwardWaitingForGains_)
+      {
+        mc_rtc::log::warning("[LocomanipController] TorqueFeedforward is waiting for valid kp and kd gains for every "
+                             "controlled joint. Using position control.");
+      }
+      torqueFeedforwardWaitingForGains_ = true;
+      return;
+    }
+  }
+  torqueFeedforwardWaitingForGains_ = false;
 
   // Joint torques of the planned motion: inverse dynamics with gravity and the ground wrenches on the feet that
   // the CentroidalManager distributed (the QP is kinematic: it computes no torque, and the feet are tasks, not
@@ -281,20 +342,16 @@ void LocomanipController::applyTorqueFeedforward()
   torqueFeedforwardId_->inverseDynamics(robot.mb(), mbc);
   torqueFeedforwardBaseResidual_ = baseResidual();
 
-  const bool torqueMode = torqueFeedforwardConfig_.mode == "Torque";
   if(!torqueMode)
   {
     clearTorqueCommand();
+    torqueFeedforwardQpQ_ = robot.mbc().q;
   }
   // Torque mode: the measured joint state, from the encoders (fresh from the interface each cycle)
   const auto & encoders = robot.encoderValues();
   const auto & encoderVelocities = robot.encoderVelocities();
   const bool haveEncoders = encoders.size() == refJointOrder.size() && encoderVelocities.size() == refJointOrder.size();
 
-  torqueFeedforwardQpQ_ = robot.mbc().q;
-  torqueFeedforwardTau_.setZero();
-  torqueFeedforwardOffset_.setZero();
-  torqueFeedforwardCommand_.setZero();
   for(size_t i = 0; i < refJointOrder.size(); i++)
   {
     const auto & jointName = refJointOrder[i];
@@ -315,22 +372,10 @@ void LocomanipController::applyTorqueFeedforward()
     if(torqueMode)
     {
       // tau_command = kp (q_ref - q) + kd (alpha_ref - alpha) + tau, the PD the interface does in Position mode
-      double jointKp = 0.0;
-      double jointKd = 0.0;
-      if(torqueFeedforwardInterfaceGains_)
-      {
-        jointKp = kp[i];
-        jointKd = kd[i];
-      }
-      else
-      {
-        jointKp = torqueFeedforwardConfig_.kp.count(jointName) ? torqueFeedforwardConfig_.kp.at(jointName) : 0.0;
-        jointKd = torqueFeedforwardConfig_.kd.count(jointName) ? torqueFeedforwardConfig_.kd.at(jointName) : 0.0;
-      }
       const double q = haveEncoders ? encoders[i] : realRobot().mbc().q[jointIdx][0];
       const double alpha = haveEncoders ? encoderVelocities[i] : realRobot().mbc().alpha[jointIdx][0];
       double command =
-          jointKp * (robot.mbc().q[jointIdx][0] - q) + jointKd * (robot.mbc().alpha[jointIdx][0] - alpha) + tau;
+          kp[i] * (robot.mbc().q[jointIdx][0] - q) + kd[i] * (robot.mbc().alpha[jointIdx][0] - alpha) + tau;
       if(robot.tl()[jointIdx].size() == 1 && robot.tu()[jointIdx].size() == 1)
       {
         command = std::clamp(command, robot.tl()[jointIdx][0], robot.tu()[jointIdx][0]);
@@ -340,16 +385,8 @@ void LocomanipController::applyTorqueFeedforward()
       continue;
     }
 
-    double jointKp = 0.0;
-    if(torqueFeedforwardInterfaceGains_)
-    {
-      jointKp = kp[i];
-    }
-    else if(torqueFeedforwardConfig_.kp.count(jointName))
-    {
-      jointKp = torqueFeedforwardConfig_.kp.at(jointName);
-    }
-    if(jointKp <= 0.0)
+    const double jointKp = kp[i];
+    if(!std::isfinite(jointKp) || jointKp <= 0.0)
     {
       continue;
     }
@@ -357,8 +394,11 @@ void LocomanipController::applyTorqueFeedforward()
     // kp (q_ref + tau / kp - q) = kp (q_ref - q) + tau
     const double offset =
         std::clamp(tau / jointKp, -torqueFeedforwardConfig_.maxOffset, torqueFeedforwardConfig_.maxOffset);
-    robot.mbc().q[jointIdx][0] += offset;
-    torqueFeedforwardOffset_(static_cast<Eigen::Index>(i)) = offset;
+    auto & q = robot.mbc().q[jointIdx][0];
+    // Bound the actuator command as the QP only constrains the planned position.
+    const double command = std::clamp(q + offset, robot.ql()[jointIdx][0], robot.qu()[jointIdx][0]);
+    torqueFeedforwardOffset_(static_cast<Eigen::Index>(i)) = command - q;
+    q = command;
   }
   torqueFeedforwardApplied_ = !torqueMode;
   if(torqueMode)
@@ -415,6 +455,7 @@ bool LocomanipController::run()
 
   if(exitController_)
   {
+    clearTorqueCommand();
     return false;
   }
 
@@ -439,6 +480,7 @@ bool LocomanipController::run()
   else
   {
     clearTorqueCommand();
+    torqueFeedforwardWaitingForGains_ = false;
     torqueFeedforwardTau_.setZero();
     torqueFeedforwardOffset_.setZero();
   }
