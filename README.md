@@ -127,6 +127,9 @@ The default `LMC/G1` uses mc_g1's `G1` alias for the 29-DoF rev 1.0 model.
 
 Pass `--robot HRP5P` or `--robot JVRC1` to select another installed robot.
 Append `--step-by-step` to start paused. `./build_and_run --robot HRP5P --step-by-step` combines both options.
+Pass `--cart-mass KG` to set the simulated cart's mass (CMake `MUJOCO_CART_MASS`); the
+controller's `Cart.urdf` keeps its own, so the load stays unknown to it. Without the
+option the cart has `mujoco/model/Cart.xml`'s mass.
 
 #### G1 cart mass sweep
 
