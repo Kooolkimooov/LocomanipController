@@ -137,6 +137,20 @@ protected:
     //! Maximum position offset [rad]
     double maxOffset = 0.3;
 
+    /** \brief Cutoff frequency [Hz] of the first-order low-pass filter on the foot wrenches the torque uses (<= 0: no
+        filter).
+
+        The CentroidalManager's foot wrenches follow its DCM feedback, which uses the measured CoM velocity. Turned
+        into joint torques as they are, they close a loop through the legs: the legs move, the measured CoM velocity
+        moves with them, and so do the wrenches. On the real G1 it oscillated at 70 Hz from the first cycle; in
+        simulation, the step in a foot's wrench at touchdown made the legs kick and the control ZMP leave the soles.
+        The filter keeps the load transfer between the feet and cuts that loop.
+    */
+    double wrenchCutoffFrequency = 10.0;
+
+    //! Duration [s] over which the torque ramps up to feedforwardScale after a reset or enabling (<= 0: no ramp)
+    double rampDuration = 1.0;
+
     //! Joint PD stiffness used when the interface does not provide its gains [Nm/rad]
     std::map<std::string, double> kp;
 
@@ -190,5 +204,15 @@ protected:
 
   //! Whether the joint torque command currently holds a Torque mode command
   bool torqueFeedforwardTorqueSent_ = false;
+
+  //! Foot wrenches the torque uses: the target wrenches in the foot frame after the low-pass filter [N, Nm]
+  std::map<BWC::Foot, sva::ForceVecd> torqueFeedforwardFootWrench_;
+
+  //! Whether the filter holds a value (it starts from the first target wrench)
+  bool torqueFeedforwardFilterReady_ = false;
+
+  //! Time since the feedforward started [s] (reset or enabling), and the ramp factor of the last cycle
+  double torqueFeedforwardTime_ = 0.0;
+  double torqueFeedforwardRamp_ = 0.0;
 };
 } // namespace LMC

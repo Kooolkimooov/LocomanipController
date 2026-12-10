@@ -131,6 +131,13 @@ LocomanipController::LocomanipController(mc_rbdyn::RobotModulePtr rm,
                        [this]() -> const Eigen::VectorXd & { return torqueFeedforwardCommand_; });
   logger().addLogEntry("TorqueFeedforward_baseResidual", this,
                        [this]() -> const sva::ForceVecd & { return torqueFeedforwardBaseResidual_; });
+  logger().addLogEntry("TorqueFeedforward_ramp", this, [this]() { return torqueFeedforwardRamp_; });
+  for(const auto & foot : BWC::Feet::Both)
+  {
+    torqueFeedforwardFootWrench_[foot] = sva::ForceVecd::Zero();
+    logger().addLogEntry("TorqueFeedforward_footWrench_" + std::to_string(foot), this,
+                         [this, foot]() -> const sva::ForceVecd & { return torqueFeedforwardFootWrench_.at(foot); });
+  }
   gui()->addElement(
       this, {name(), "TorqueFeedforward"},
       mc_rtc::gui::Checkbox(
@@ -145,6 +152,13 @@ LocomanipController::LocomanipController(mc_rbdyn::RobotModulePtr rm,
       mc_rtc::gui::NumberInput(
           "maxOffset [rad]", [this]() { return torqueFeedforwardConfig_.maxOffset; },
           [this](double v) { torqueFeedforwardConfig_.maxOffset = std::max(v, 0.0); }),
+      mc_rtc::gui::NumberInput(
+          "wrenchCutoffFrequency [Hz]", [this]() { return torqueFeedforwardConfig_.wrenchCutoffFrequency; },
+          [this](double v) { torqueFeedforwardConfig_.wrenchCutoffFrequency = v; }),
+      mc_rtc::gui::NumberInput(
+          "rampDuration [s]", [this]() { return torqueFeedforwardConfig_.rampDuration; },
+          [this](double v) { torqueFeedforwardConfig_.rampDuration = v; }),
+      mc_rtc::gui::Label("ramp", [this]() { return torqueFeedforwardRamp_; }),
       mc_rtc::gui::Label("mode", [this]() { return torqueFeedforwardConfig_.mode; }),
       mc_rtc::gui::Label("PD gains from", [this]() -> std::string
                          {
@@ -173,6 +187,13 @@ void LocomanipController::TorqueFeedforwardConfig::load(const mc_rtc::Configurat
   {
     mc_rtc::log::error_and_throw("[LocomanipController] TorqueFeedforward maxOffset must be finite and nonnegative.");
   }
+  mcRtcConfig("wrenchCutoffFrequency", wrenchCutoffFrequency);
+  mcRtcConfig("rampDuration", rampDuration);
+  if(!std::isfinite(wrenchCutoffFrequency) || !std::isfinite(rampDuration))
+  {
+    mc_rtc::log::error_and_throw(
+        "[LocomanipController] TorqueFeedforward wrenchCutoffFrequency and rampDuration must be finite.");
+  }
   if(mcRtcConfig.has("kp"))
   {
     kp = static_cast<std::map<std::string, double>>(mcRtcConfig("kp"));
@@ -189,6 +210,10 @@ void LocomanipController::reset(const mc_control::ControllerResetData & resetDat
   torqueFeedforwardApplied_ = false;
   clearTorqueCommand();
   torqueFeedforwardWaitingForGains_ = false;
+  // The ramp and the wrench filter start over
+  torqueFeedforwardTime_ = 0.0;
+  torqueFeedforwardRamp_ = 0.0;
+  torqueFeedforwardFilterReady_ = false;
 
   BaselineWalkingController::reset(resetData);
 
@@ -204,6 +229,25 @@ void LocomanipController::applyTorqueFeedforward()
   torqueFeedforwardTau_.setZero();
   torqueFeedforwardOffset_.setZero();
   torqueFeedforwardCommand_.setZero();
+
+  // Ramp up after a reset or enabling, so the first cycles do not start at full torque
+  torqueFeedforwardTime_ += dt();
+  const double rampDuration = torqueFeedforwardConfig_.rampDuration;
+  torqueFeedforwardRamp_ = rampDuration > 0.0 ? std::clamp(torqueFeedforwardTime_ / rampDuration, 0.0, 1.0) : 1.0;
+
+  // Low-pass filter of the target foot wrenches (foot frame): they follow the DCM feedback on the measured CoM
+  // velocity, and unfiltered they close a loop through the legs (see TorqueFeedforwardConfig::wrenchCutoffFrequency)
+  const double cutoff = torqueFeedforwardConfig_.wrenchCutoffFrequency;
+  const double filterGain = cutoff > 0.0 ? dt() / (dt() + 1.0 / (2.0 * M_PI * cutoff)) : 1.0;
+  for(const auto & foot : BWC::Feet::Both)
+  {
+    const sva::ForceVecd & target = footTasks_.at(foot)->targetWrench();
+    auto & filtered = torqueFeedforwardFootWrench_.at(foot);
+    filtered = torqueFeedforwardFilterReady_
+                   ? sva::ForceVecd(filtered.vector() + filterGain * (target.vector() - filtered.vector()))
+                   : target;
+  }
+  torqueFeedforwardFilterReady_ = true;
 
   // The PD gains the interface applies, so that the offset gives exactly the torque
   std::vector<double> kp, kd;
@@ -284,7 +328,8 @@ void LocomanipController::applyTorqueFeedforward()
   for(const auto & foot : BWC::Feet::Both)
   {
     const auto & footTask = footTasks_.at(foot);
-    footForceW[foot] = footTask->frame().position().rotation().transpose() * footTask->targetWrench().force();
+    footForceW[foot] =
+        footTask->frame().position().rotation().transpose() * torqueFeedforwardFootWrench_.at(foot).force();
     totalForceW += footForceW[foot];
   }
   if(torqueFeedforwardConfig_.shareHorizontalForce && totalForceW.z() > 1.0)
@@ -304,8 +349,8 @@ void LocomanipController::applyTorqueFeedforward()
   {
     const auto & footTask = footTasks_.at(foot);
     const auto & frame = footTask->frame();
-    // The target wrench is in the foot frame; RBDyn wants the external wrench in the world frame
-    sva::ForceVecd footWrench = footTask->targetWrench();
+    // The target wrench (filtered) is in the foot frame; RBDyn wants the external wrench in the world frame
+    sva::ForceVecd footWrench = torqueFeedforwardFootWrench_.at(foot);
     if(torqueFeedforwardConfig_.shareHorizontalForce)
     {
       // Same roll and pitch couple about the foot frame origin (same CoP), shared force, no yaw couple (an internal
@@ -367,7 +412,7 @@ void LocomanipController::applyTorqueFeedforward()
 
     // Logged unscaled, so that a run without feedforward still shows what it would have been
     torqueFeedforwardTau_(static_cast<Eigen::Index>(i)) = mbc.jointTorque[jointIdx][0];
-    const double tau = torqueFeedforwardConfig_.feedforwardScale * mbc.jointTorque[jointIdx][0];
+    const double tau = torqueFeedforwardConfig_.feedforwardScale * torqueFeedforwardRamp_ * mbc.jointTorque[jointIdx][0];
 
     if(torqueMode)
     {
@@ -483,6 +528,10 @@ bool LocomanipController::run()
     torqueFeedforwardWaitingForGains_ = false;
     torqueFeedforwardTau_.setZero();
     torqueFeedforwardOffset_.setZero();
+    // Enabling it again ramps up from zero with a fresh filter
+    torqueFeedforwardTime_ = 0.0;
+    torqueFeedforwardRamp_ = 0.0;
+    torqueFeedforwardFilterReady_ = false;
   }
 
   return success;
