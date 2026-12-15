@@ -47,6 +47,13 @@ robots:
       translation: [0.75, 0.0, 0.0]
 
   g1_29dof:
+    # Start with the soles on z = 0, where BaselineWalkingController plans every footstep. mc_g1's
+    # 0.76 m pelvis leaves the stance soles 8.5 mm up, so each foot's first footstep lands 8.5 mm low
+    # and, until the other foot follows, the controller presses it into the floor and lifts that hip.
+    # On the real robot this rolled the pelvis 3 deg toward the next swing foot before it lifted.
+    init_pos:
+      translation: [0, 0, 0.7515] # [m], LeftFootCenter/RightFootCenter at z = 0 at the stance
+
     # G1 has no hand surfaces or grippers. These frames sit inside each rubber hand's
     # finger curl, where the cart bar rests, with x along the fingers and z out of
     # the palm (rubber hand link rolled +-90 deg about its x).
