@@ -124,6 +124,8 @@ Before running it, install [mc_g1](https://github.com/bastien-muraccioli/mc_g1) 
 [g1_description](https://github.com/bastien-muraccioli/g1_description), and install
 the MuJoCo model and PD gains from [g1_mj_description](https://github.com/bastien-muraccioli/g1_mj_description).
 The default `LMC/G1` uses mc_g1's `G1` alias for the 29-DoF rev 1.0 model.
+`LMC/G1_37.4kg` is the same model with its links scaled to the real robot's 37.4 kg
+(the URDF has 33.3 kg); only the controller sees the extra weight, MuJoCo keeps its own model.
 
 Pass `--robot HRP5P` or `--robot JVRC1` to select another installed robot.
 Append `--step-by-step` to start paused. `./build_and_run --robot HRP5P --step-by-step` combines both options.

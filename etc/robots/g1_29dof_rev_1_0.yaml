@@ -94,6 +94,12 @@ robots:
       # The soles are only 0.06 m wide.
       zmpOffset: [0, -0.01, 0] # (positive for x-forward, y-outside, z-upward) [m]
       touchDownForceZ: 50 # [N], about 15% of G1's 33 kg weight
+      # The real G1 weighs 37.4 kg, 4 kg more than the URDF: its stance leg sags and with the default 5 cm swing top
+      # the first swing toe struck the floor 0.1 s before touchdown, 12 mm above the stance sole by the joint angles.
+      # The swing height scales with the top, so 8 cm gives 1.6 times the clearance all along the swing.
+      SwingTraj:
+        IndHorizontalVertical:
+          verticalTopOffset: [0, 0, 0.08] # [m]
 
     CentroidalManager:
       refComZ: 0.68 # [m]

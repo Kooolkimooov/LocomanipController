@@ -1,4 +1,4 @@
-MainRobot: LMC/G1 # HRP5P, JVRC1, LMC/G1_23dof, LMC/G1_29dof
+MainRobot: LMC/G1 # HRP5P, JVRC1, LMC/G1_23dof, LMC/G1_29dof, LMC/G1_37.4kg (real robot's weight)
 
 Enabled: LocomanipController
 ControllerModulePaths: ["@CATKIN_DEVEL_PREFIX@/lib/mc_controller/"]
