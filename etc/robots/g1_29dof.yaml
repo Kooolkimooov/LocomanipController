@@ -29,6 +29,10 @@ TorqueFeedforward:
   # the vertical force and share it between the feet by their load.
   maxHorizontalForceRatio: 0.15
   shareHorizontalForce: true
+  # Past the soles that force follows the DCM feedback's unreachable ZMP and can point away from the CoM: on the
+  # real G1, in single support, it took 40 Nm off the stance hip roll and the robot rolled toward the swing foot.
+  # Use the force the wrenches' ZMP can produce on the planned CoM instead.
+  horizontalForceFromZmp: true
 
 # Balance feedback. NoSensors turns off the CentroidalManager's DCM feedback, which only moves the foot wrenches;
 # TorqueFeedforward turns those wrenches into joint torques, so with it the feedback works without F/T sensors.

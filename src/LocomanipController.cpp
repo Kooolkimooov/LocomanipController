@@ -138,6 +138,10 @@ LocomanipController::LocomanipController(mc_rbdyn::RobotModulePtr rm,
     logger().addLogEntry("TorqueFeedforward_footWrench_" + std::to_string(foot), this,
                          [this, foot]() -> const sva::ForceVecd & { return torqueFeedforwardFootWrench_.at(foot); });
   }
+  logger().addLogEntry("TorqueFeedforward_zmp", this,
+                       [this]() -> const Eigen::Vector3d & { return torqueFeedforwardZmp_; });
+  logger().addLogEntry("TorqueFeedforward_horizontalForce", this,
+                       [this]() -> const Eigen::Vector2d & { return torqueFeedforwardHorizontalForce_; });
   gui()->addElement(
       this, {name(), "TorqueFeedforward"},
       mc_rtc::gui::Checkbox(
@@ -146,6 +150,14 @@ LocomanipController::LocomanipController(mc_rbdyn::RobotModulePtr rm,
       mc_rtc::gui::Checkbox(
           "includeMotion", [this]() { return torqueFeedforwardConfig_.includeMotion; },
           [this]() { torqueFeedforwardConfig_.includeMotion = !torqueFeedforwardConfig_.includeMotion; }),
+      mc_rtc::gui::Checkbox(
+          "horizontalForceFromZmp", [this]() { return torqueFeedforwardConfig_.horizontalForceFromZmp; },
+          [this]()
+          {
+            // It only acts with shareHorizontalForce
+            torqueFeedforwardConfig_.horizontalForceFromZmp =
+                !torqueFeedforwardConfig_.horizontalForceFromZmp && torqueFeedforwardConfig_.shareHorizontalForce;
+          }),
       mc_rtc::gui::NumberInput(
           "feedforwardScale", [this]() { return torqueFeedforwardConfig_.feedforwardScale; },
           [this](double v) { torqueFeedforwardConfig_.feedforwardScale = v; }),
@@ -182,6 +194,12 @@ void LocomanipController::TorqueFeedforwardConfig::load(const mc_rtc::Configurat
   mcRtcConfig("feedforwardScale", feedforwardScale);
   mcRtcConfig("maxHorizontalForceRatio", maxHorizontalForceRatio);
   mcRtcConfig("shareHorizontalForce", shareHorizontalForce);
+  mcRtcConfig("horizontalForceFromZmp", horizontalForceFromZmp);
+  if(horizontalForceFromZmp && !shareHorizontalForce)
+  {
+    mc_rtc::log::error_and_throw(
+        "[LocomanipController] TorqueFeedforward horizontalForceFromZmp requires shareHorizontalForce.");
+  }
   mcRtcConfig("maxOffset", maxOffset);
   if(!std::isfinite(maxOffset) || maxOffset < 0.0)
   {
@@ -332,14 +350,44 @@ void LocomanipController::applyTorqueFeedforward()
         footTask->frame().position().rotation().transpose() * torqueFeedforwardFootWrench_.at(foot).force();
     totalForceW += footForceW[foot];
   }
+  // ZMP of the feet's wrenches: each foot's CoP (from its couple about the foot frame origin, on the sole) weighted by
+  // its vertical force
+  {
+    Eigen::Vector3d zmp = Eigen::Vector3d::Zero();
+    double weight = 0.0;
+    for(const auto & foot : BWC::Feet::Both)
+    {
+      const sva::ForceVecd & wrench = torqueFeedforwardFootWrench_.at(foot);
+      const double footFz = wrench.force().z();
+      if(footFz <= 1.0 || footForceW[foot].z() <= 1.0) { continue; }
+      const Eigen::Vector3d copInFoot(-wrench.couple().y() / footFz, wrench.couple().x() / footFz, 0.0);
+      const auto & X_0_foot = footTasks_.at(foot)->frame().position();
+      zmp += footForceW[foot].z() * (X_0_foot.translation() + X_0_foot.rotation().transpose() * copInFoot);
+      weight += footForceW[foot].z();
+    }
+    if(weight > 1.0) { torqueFeedforwardZmp_ = zmp / weight; }
+  }
+  torqueFeedforwardHorizontalForce_ = totalForceW.head<2>();
   if(torqueFeedforwardConfig_.shareHorizontalForce && totalForceW.z() > 1.0)
   {
     Eigen::Vector2d totalHorizontal = totalForceW.head<2>();
+    if(torqueFeedforwardConfig_.horizontalForceFromZmp)
+    {
+      // The force the wrenches' ZMP can produce on the CoM of the planned motion (LIPM), instead of the one the
+      // CentroidalManager asks for when its control ZMP is beyond the soles (see TorqueFeedforwardConfig)
+      const Eigen::Vector3d com = robot.com();
+      const double height = com.z() - torqueFeedforwardZmp_.z();
+      if(height > 0.1)
+      {
+        totalHorizontal = totalForceW.z() * (com.head<2>() - torqueFeedforwardZmp_.head<2>()) / height;
+      }
+    }
     if(torqueFeedforwardConfig_.maxHorizontalForceRatio > 0.0
        && totalHorizontal.norm() > torqueFeedforwardConfig_.maxHorizontalForceRatio * totalForceW.z())
     {
       totalHorizontal *= torqueFeedforwardConfig_.maxHorizontalForceRatio * totalForceW.z() / totalHorizontal.norm();
     }
+    torqueFeedforwardHorizontalForce_ = totalHorizontal;
     for(const auto & foot : BWC::Feet::Both)
     {
       footForceW[foot].head<2>() = std::max(footForceW[foot].z(), 0.0) / totalForceW.z() * totalHorizontal;

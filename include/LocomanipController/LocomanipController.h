@@ -134,6 +134,20 @@ protected:
     */
     bool shareHorizontalForce = false;
 
+    /** \brief Whether the total horizontal force is the one the feet's wrenches can produce (requires
+        shareHorizontalForce).
+
+        That force is vertical force * (CoM - ZMP) / (CoM height above the ZMP), with the ZMP of the feet's wrenches,
+        which the distribution keeps inside the soles, and the CoM of the planned motion. While the CentroidalManager's
+        control ZMP is inside the support it equals the force of its wrenches. Beyond the soles, its DCM feedback keeps
+        asking for a ZMP the CoP cannot reach and its wrenches carry that request as horizontal force, which can point
+        the other way: on the real G1 in single support, with the CoM lagging toward the swing side, the stance foot's
+        lateral force went from +15 N to -58 N, the feedforward lost 40 Nm of stance hip roll torque, the hip sagged
+        6 deg and the robot rolled further toward the swing side. maxHorizontalForceRatio still applies after it.
+        The force leaves out the hands' wrenches, so it suits configurations that plan none (G1's).
+    */
+    bool horizontalForceFromZmp = false;
+
     //! Maximum position offset [rad]
     double maxOffset = 0.3;
 
@@ -214,5 +228,9 @@ protected:
   //! Time since the feedforward started [s] (reset or enabling), and the ramp factor of the last cycle
   double torqueFeedforwardTime_ = 0.0;
   double torqueFeedforwardRamp_ = 0.0;
+
+  //! ZMP of the feet's wrenches the torque uses [m], and the total horizontal force it applies [N] (world frame)
+  Eigen::Vector3d torqueFeedforwardZmp_ = Eigen::Vector3d::Zero();
+  Eigen::Vector2d torqueFeedforwardHorizontalForce_ = Eigen::Vector2d::Zero();
 };
 } // namespace LMC
